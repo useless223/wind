@@ -1,0 +1,19 @@
+# 便捷启动（可选，根 Dockerfile 单独即可完整运行）
+services:
+  wind-cockpit:
+    build: .
+    image: wind-cockpit:1.1-amd64
+    platform: linux/amd64
+    ports:
+      - "8080:8080"
+    environment:
+      # ⚠️ 公网部署务必先改这两项（生成方式见 公网部署说明.md「上线前必做的安全加固」）
+      # 不注入这两项时，容器会退回代码里的默认口令，等于对所有人开放
+      ADMIN_USERNAME: admin
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?请在 .env 或环境变量中设置 ADMIN_PASSWORD}
+      AUTH_SECRET: ${AUTH_SECRET:?请在 .env 或环境变量中设置 AUTH_SECRET（openssl rand -hex 32）}
+      # 位于 nginx 等反向代理之后时开启
+      # TRUST_PROXY: "1"
+      # HTTPS 部署时开启（Cookie 强制 Secure）
+      # COOKIE_SECURE: "1"
+    restart: unless-stopped

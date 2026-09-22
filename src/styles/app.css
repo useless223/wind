@@ -1,0 +1,100 @@
+/* 管理端通用样式（新页面复用，减少重复的 scoped 样式） */
+
+.page { display: flex; flex-direction: column; gap: 14px; }
+
+/* ---------- 筛选行 ---------- */
+.filters {
+  display: flex; align-items: center; gap: 12px; flex-wrap: wrap;
+  background: #fff; border-radius: 10px; padding: 14px 16px;
+  box-shadow: 0 1px 3px rgba(31, 45, 61, 0.05);
+}
+.filters__item { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: #45566b; }
+.filters__item > span { color: #6b7c93; white-space: nowrap; }
+.filters__item select,
+.filters__item input {
+  height: 32px; border: 1px solid #dce3ec; border-radius: 6px; padding: 0 10px;
+  font-size: 12.5px; color: #1f2d3d; background: #fff; outline: none;
+}
+.filters__item select:focus,
+.filters__item input:focus { border-color: #1668dc; }
+.filters__spacer { margin-left: auto; }
+
+/* ---------- 按钮 ---------- */
+.btn {
+  height: 32px; padding: 0 16px; border-radius: 6px; font-size: 12.5px; cursor: pointer;
+  border: 1px solid #dce3ec; background: #fff; color: #45566b;
+  display: inline-flex; align-items: center; gap: 5px;
+}
+.btn:hover { border-color: #1668dc; color: #1668dc; }
+.btn--primary { background: #1668dc; border-color: #1668dc; color: #fff; }
+.btn--primary:hover { background: #1157b8; border-color: #1157b8; color: #fff; }
+.btn--sm { height: 28px; padding: 0 12px; font-size: 12px; }
+.btn--danger { color: #ff4d5e; border-color: #ffccd1; }
+.btn--danger:hover { background: #fff5f6; color: #ff4d5e; }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+/* ---------- 标签 ---------- */
+.tag {
+  display: inline-block; padding: 2px 10px; border-radius: 10px;
+  border: 1px solid; font-size: 12px; line-height: 18px; white-space: nowrap;
+}
+.mono { font-variant-numeric: tabular-nums; }
+.muted { color: #98a6b7; }
+.strong { color: #1f2d3d; font-weight: 600; }
+.nowrap { white-space: nowrap; }
+
+/* ---------- 指标块 ---------- */
+.stat-grid { display: grid; gap: 12px; }
+.stat-grid--6 { grid-template-columns: repeat(6, 1fr); }
+.stat-grid--5 { grid-template-columns: repeat(5, 1fr); }
+.stat-grid--4 { grid-template-columns: repeat(4, 1fr); }
+.stat-grid--3 { grid-template-columns: repeat(3, 1fr); }
+.stat-tile { background: #f7fafc; border-radius: 8px; padding: 12px 14px; }
+.stat-tile__label { font-size: 12px; color: #6b7c93; display: flex; align-items: center; gap: 6px; }
+.stat-tile__value {
+  font-size: 24px; font-weight: 700; color: #1f2d3d;
+  font-family: 'DIN Alternate', 'Bahnschrift', sans-serif; margin-top: 4px;
+}
+.stat-tile__value em { font-style: normal; font-size: 12px; color: #98a6b7; font-weight: 400; margin-left: 2px; }
+.stat-tile__value--blue { color: #1668dc; }
+.stat-tile__value--red { color: #ff4d5e; }
+.stat-tile__value--orange { color: #f59e0b; }
+.stat-tile__value--green { color: #16a34a; }
+.stat-tile__sub { font-size: 11.5px; color: #98a6b7; margin-top: 2px; }
+
+/* ---------- 描述列表 ---------- */
+.kv { display: grid; grid-template-columns: repeat(2, 1fr); gap: 0 18px; margin: 0; }
+.kv--3 { grid-template-columns: repeat(3, 1fr); }
+.kv > div { display: flex; gap: 8px; padding: 7px 0; border-bottom: 1px solid #f5f8fa; font-size: 12.5px; }
+.kv dt { flex: none; width: 90px; color: #98a6b7; margin: 0; }
+.kv dd { margin: 0; color: #1f2d3d; }
+
+/* ---------- 区块标题 ---------- */
+.sec-title {
+  display: flex; align-items: center; gap: 8px;
+  font-size: 13.5px; font-weight: 600; color: #1f2d3d; margin: 2px 0 10px;
+}
+.sec-title::before {
+  content: ''; width: 3px; height: 13px; border-radius: 2px;
+  background: linear-gradient(180deg, #1668dc, #35c6de);
+}
+.sec-title em { font-style: normal; font-size: 11.5px; color: #98a6b7; font-weight: 400; }
+
+/* ---------- 链接式操作 ---------- */
+.link { color: #1668dc; cursor: pointer; }
+.link:hover { text-decoration: underline; }
+.link--danger { color: #ff4d5e; }
+
+/* ---------- 空态 ---------- */
+.empty-state { text-align: center; color: #98a6b7; padding: 34px 0; font-size: 13px; }
+
+/* ---------- 图表容器 ---------- */
+.chart-box { width: 100%; height: 240px; }
+.chart-box--sm { height: 170px; }
+
+/* ---------- 两栏 / 三栏布局 ---------- */
+.cols { display: flex; gap: 14px; align-items: flex-start; }
+.cols > * { min-width: 0; }
+.cols--1-2 > :first-child { flex: 1; }
+.cols--1-2 > :last-child { flex: 2; }
+.cols--3 > * { flex: 1; }
