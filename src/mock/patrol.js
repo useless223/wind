@@ -22,7 +22,8 @@ export const DOCKS = [
   { id: 'DOCK-03', name: 'DOCK-03 自动机场', model: 'DJI Dock 2', farmId: 'SY1', lng: 113.9708, lat: 41.0716, status: 'maintain', cover: 15, envT: 13.1 },
 ];
 
-export const TEAMS = ['巡检一班', '巡检二班', '巡检三班', '外委·中电检修'];
+/** 运维班组（巡检与检修共用同一套班组口径，避免同一组织在两个模块里出现两套名字） */
+export const TEAMS = ['运维一班', '运维二班', '运维三班', '外委·中电检修'];
 const PILOTS = ['张伟', '李强', '王磊', '刘洋', '陈晨', '赵鹏', '孙涛', '周敏'];
 
 /* ---------------- 航线模板 ---------------- */
@@ -111,7 +112,7 @@ export const plans = (() => {
     scope: farms.length,
     start: fmtYMD(daysAgo(45)),
     end: fmtYMD(daysAgo(-45)),
-    team: '巡检一班',
+    team: TEAMS[0],
     droneId: 'UAV-03',
     done: 4,
     status: '进行中',

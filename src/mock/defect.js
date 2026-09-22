@@ -5,7 +5,7 @@
 
 import { createRng, round, clamp, fmtMD, fmtMDHM, fmtYMD, daysAgo, TODAY } from './rng.js';
 import { farms, turbines, turbineById, farmById } from './farm.js';
-import { sorties, routeById, DRONES } from './patrol.js';
+import { sorties, routeById, DRONES, TEAMS } from './patrol.js';
 
 const rng = createRng(20260921);
 
@@ -231,16 +231,26 @@ const DETECT_RATE = { 'RT-BLADE': 0.18, 'RT-TOWER': 0.14, 'RT-NACELLE': 0.1, 'RT
 export const images = [];
 let imgSeq = 0;
 
-for (const s of sorties) {
+/**
+ * 由「单个架次」生成该架次采集的影像并做 AI 识别。
+ * 演示数据初始化与「执行工作台」实时执行共用同一套生成逻辑，保证口径一致。
+ * @param {object} s      架次记录
+ * @param {boolean} auto   是否按经验通过率自动完成人工复核（初始化时为 true；
+ *                         执行工作台新采集的影像置 false，进入待复核队列）
+ */
+export function genImagesForSortie(s, { auto = true } = {}) {
   const route = routeById[s.routeId];
   const object = route.object;
   const rate = DETECT_RATE[s.routeId];
+  const out = [];
   for (let i = 0; i < s.photos; i++) {
     const at = new Date(s.at.getTime() + Math.round((i / s.photos) * s.minutes * 60000));
     const img = {
       id: `IMG-${String(++imgSeq).padStart(6, '0')}`,
       seq: imgSeq,
       sortieId: s.id,
+      taskId: s.taskId || null,
+      taskCode: s.taskCode || null,
       farmId: s.farmId,
       farmName: s.farmName,
       turbineId: s.turbineId,
@@ -250,6 +260,7 @@ for (const s of sorties) {
       device: DRONES.find((d) => d.id === s.droneId)?.name || s.droneId,
       at,
       alt: s.routeId === 'RT-FULL' ? 120 : Math.round(rng.float(6, 130)),
+      dist: s.routeId === 'RT-FULL' ? 120 : Math.round(rng.float(10, 20)),
       bg: (imgSeq % 4) + 1,
       // AI 识别结果
       hasDefect: false,
@@ -278,16 +289,22 @@ for (const s of sorties) {
       img.criterion = level.criterion;
       img.deadline = level.deadline;
       img.model = rule.model;
-      // 人工复核：通过率 85%
-      const pass = rng.next() < 0.85;
-      img.auditStatus = pass ? '已确认' : '已驳回';
-      img.reviewedBy = rng.pick(['孙涛', '周敏', '李强', '刘洋']);
-      img.reviewedAt = new Date(at.getTime() + rng.int(20, 900) * 60000);
-      if (!pass) img.rejectReason = rng.pick(REJECT_REASONS);
+      if (auto) {
+        // 人工复核：通过率 85%
+        const pass = rng.next() < 0.85;
+        img.auditStatus = pass ? '已确认' : '已驳回';
+        img.reviewedBy = rng.pick(['孙涛', '周敏', '李强', '刘洋']);
+        img.reviewedAt = new Date(at.getTime() + rng.int(20, 900) * 60000);
+        if (!pass) img.rejectReason = rng.pick(REJECT_REASONS);
+      }
     }
     images.push(img);
+    out.push(img);
   }
+  return out;
 }
+
+for (const s of sorties) genImagesForSortie(s, { auto: true });
 
 export const imageById = Object.fromEntries(images.map((i) => [i.id, i]));
 
@@ -307,7 +324,8 @@ for (const i of images) {
 export const pendingAudit = () => images.filter((i) => i.hasDefect && !i.auditStatus);
 
 /* ---------------- 缺陷事件（由已确认的检出生成） ---------------- */
-const ASSIGNEES = ['巡检一班', '巡检二班', '检修一班', '检修二班', '外委·中电检修'];
+// 与巡检计划 / 检修工单共用同一套班组口径，避免跨模块出现选不中的班组名
+const ASSIGNEES = [...TEAMS, '外委·金风服务'];
 
 /**
  * 缺陷事件状态：与「处理时限」挂钩，体现真实运维的优先级差异。
@@ -364,6 +382,12 @@ for (const img of images) {
     pos: img.pos,
     foundAt: img.at,
     source: rule.source,
+    // 巡检任务归属（由 inspection.js 依据架次回填）
+    taskId: null,
+    taskCode: null,
+    planId: null,
+    planCode: null,
+    sortieId: img.sortieId,
     aiModel: img.model,
     aiConf: img.aiConf,
     imageId: img.id,
@@ -377,6 +401,8 @@ for (const img of images) {
     orderId: null,
     mergedCount: 1,
     closedAt: closed ? new Date(img.at.getTime() + rng.int(1, img.deadline) * 86400000) : null,
+    // 人工判定（step4）：判断「是否需要处理」
+    judge: null,
   };
   img.eventId = ev.id;
   events.push(ev);
@@ -416,18 +442,22 @@ const MONITOR_SOURCES = [
   { type: '塔筒螺栓松动', rule: 'RULE-TW-01', n: 20, source: '人工力矩抽检' },
 ];
 
+let monitorSeq = 0;
 for (const src of MONITOR_SOURCES) {
   const rule = ruleById[src.rule];
   for (let i = 0; i < src.n; i++) {
     const t = turbines[rng.int(0, turbines.length - 1)];
+    // 事件编号必须全局唯一：早期按每类来源各自从 1 计数，导致 6 类来源之间编号撞车，
+    // 同一 id 在缺陷库里出现多次、工单库里挂上多张工单。改为全局自增。
+    const seqNo = ++monitorSeq;
     const level = rng.weighted(rule.levelWeights.map((w, idx) => ({ w, v: rule.levels[idx] }))).v;
     const foundAt = new Date(daysAgo(0).getTime() - rng.int(0, 30) * 86400000 + rng.int(6, 22) * 3600000);
     const status = pickStatus(level.level, foundAt, level.deadline);
     const deadlineAt = new Date(foundAt.getTime() + level.deadline * 86400000);
     const closed = status === '已闭环';
     const ev = {
-      id: `EV-M${String(i + 1).padStart(4, '0')}`,
-      code: `${t.farmId}-MON-${String(i + 1).padStart(4, '0')}`,
+      id: `EV-M${String(seqNo).padStart(4, '0')}`,
+      code: `${t.farmId}-MON-${String(seqNo).padStart(4, '0')}`,
       turbineId: t.id,
       turbineCode: t.code,
       farmId: t.farmId,
@@ -441,6 +471,11 @@ for (const src of MONITOR_SOURCES) {
       pos: locationText(rule.part, src.type),
       foundAt,
       source: src.source,
+      taskId: null,
+      taskCode: null,
+      planId: null,
+      planCode: null,
+      sortieId: null,
       aiModel: rule.model,
       aiConf: null,
       imageId: null,
@@ -455,6 +490,7 @@ for (const src of MONITOR_SOURCES) {
       mergedCount: 1,
       closedAt: closed ? new Date(foundAt.getTime() + rng.int(1, level.deadline) * 86400000) : null,
       fromMonitor: true,
+      judge: null,
     };
     events.push(ev);
   }
@@ -518,7 +554,9 @@ export const mergeGroups = (() => {
 })();
 
 /* ---------------- 聚合统计 ---------------- */
-export const defectStats = (() => {
+// 演示环境支持在线复核/上报/判定，统计量须随内存数据实时变化，
+// 因此以 Proxy 暴露：读取任意字段时按当前 images / events 重新汇总。
+function computeDefectStats() {
   const detected = images.filter((i) => i.hasDefect).length;
   const confirmed = events.length;
   const fromImage = events.filter((e) => !e.fromMonitor).length;
@@ -527,7 +565,7 @@ export const defectStats = (() => {
   const byLevel = { 一般: 0, 严重: 0, 危急: 0 };
   const byPart = {};
   for (const e of events) {
-    byLevel[e.level]++;
+    byLevel[e.level] = (byLevel[e.level] || 0) + 1;
     byPart[e.part] = (byPart[e.part] || 0) + 1;
   }
   return {
@@ -537,14 +575,33 @@ export const defectStats = (() => {
     fromImage,
     fromMonitor,
     rejected,
-    detectRate: round((detected / images.length) * 100, 1),
-    passRate: round((fromImage / detected) * 100, 1),
+    detectRate: images.length ? round((detected / images.length) * 100, 1) : 0,
+    passRate: detected ? round((fromImage / detected) * 100, 1) : 0,
     byLevel,
     byPart,
     overdue: events.filter((e) => e.overdue).length,
     open: events.filter((e) => e.status !== '已闭环' && !e.mergedInto).length,
+    pendingJudge: events.filter((e) => e.taskId && !e.judge && !e.mergedInto).length,
+    judged: events.filter((e) => !!e.judge).length,
+    needHandle: events.filter((e) => e.judge?.result === '需处理').length,
+    /** 已判定为需处理、但尚未生成维修工单（= 待派单池，step6 的入口） */
+    pendingOrder: events.filter((e) => e.judge?.result === '需处理' && !e.orderId && !e.mergedInto).length,
+    noHandle: events.filter((e) => e.judge && e.judge.result !== '需处理').length,
   };
-})();
+}
+
+export const defectStats = new Proxy({}, {
+  get: (_, k) => computeDefectStats()[k],
+  has: (_, k) => k in computeDefectStats(),
+  ownKeys: () => Reflect.ownKeys(computeDefectStats()),
+  getOwnPropertyDescriptor: (_, k) => (
+    k in computeDefectStats()
+      ? { configurable: true, enumerable: true, value: computeDefectStats()[k] }
+      : undefined
+  ),
+});
+
+export const defectStatsSnapshot = computeDefectStats;
 
 /** 单机在办缺陷数（驾驶舱 3D 与台账用） */
 export const defectCountByTurbine = (() => {
@@ -572,8 +629,12 @@ export function worstLevelOfTurbine(turbineId) {
 /* ---------------- 人工复核（数据审核工作台的写操作） ---------------- */
 let auditSeq = 0;
 
-/** 复核通过：按人工确认后的类型与等级生成缺陷事件 */
-export function confirmImage(img, { type, level, operator = 'admin' } = {}) {
+/**
+ * 复核通过：按人工确认后的类型与等级生成缺陷事件。
+ * 巡检执行工作台（按任务上报缺陷）与数据审核工作台（影像复核）共用本函数，
+ * 前者额外传入 taskId / planId，使缺陷事件可回溯到「某次巡检任务」。
+ */
+export function confirmImage(img, { type, level, operator = 'admin', taskId = null, taskCode = null, planId = null, planCode = null } = {}) {
   const rule = ruleByType[type || img.aiType];
   const lv = level || img.level || '一般';
   const lvObj = rule?.levels.find((l) => l.level === lv) || { criterion: '人工判定', deadline: 90 };
@@ -608,6 +669,11 @@ export function confirmImage(img, { type, level, operator = 'admin' } = {}) {
     pos: img.pos || `${rule?.part || img.aiPart} 人工复核确认`,
     foundAt: img.at,
     source: rule?.source || '无人机可见光',
+    taskId: taskId || img.taskId || null,
+    taskCode: taskCode || img.taskCode || null,
+    planId,
+    planCode,
+    sortieId: img.sortieId,
     aiModel: rule?.model,
     aiConf: img.aiConf,
     imageId: img.id,
@@ -621,6 +687,7 @@ export function confirmImage(img, { type, level, operator = 'admin' } = {}) {
     orderId: null,
     mergedCount: 1,
     closedAt: null,
+    judge: null,
   };
   // 同架次的正常影像作为关联取证
   const pool = imagesBySortie.get(img.sortieId) || [];
@@ -643,5 +710,99 @@ export function rejectImage(img, reason, operator = 'admin') {
 }
 
 export const REJECT_REASON_OPTIONS = REJECT_REASONS;
+
+/* ---------------- 人工判定（step4：判断是否需要进行处理） ---------------- */
+// 判定结论：需处理（转工单） / 持续观察（不立即处理，纳入趋势跟踪） / 无需处理（不影响运行，归档）
+export const JUDGE_RESULTS = [
+  {
+    key: '需处理', label: '需处理', color: '#ff4d5e',
+    desc: '缺陷已影响结构安全或发电性能，须转入维修工单处置',
+  },
+  {
+    key: '持续观察', label: '持续观察', color: '#f59e0b',
+    desc: '当前程度可接受，暂不处置，纳入劣化趋势跟踪，下个巡检周期复测',
+  },
+  {
+    key: '无需处理', label: '无需处理', color: '#0d9488',
+    desc: '属表面瑕疵或误判，不影响运行，记录归档',
+  },
+];
+
+/** 判定后的处置方式（需处理时才需要选择） */
+export const HANDLE_MODES = ['立即处理（抢修）', '计划处理（纳入检修计划）', '批次处理（集中消缺）'];
+
+/**
+ * 按等级确定处置方式，与 NB/T 10561-2021 的分级处置要求一致：
+ *   危急（C 级）→ 立即停机，72 h 内出具专项维修方案
+ *   严重（B 级）→ 30 天内完成打磨、填补与涂层恢复
+ *   一般（A 级）→ 记录并纳入批次集中消缺 / 下次检修计划
+ */
+export function handleModeOf(level) {
+  if (level === '危急') return '立即处理（抢修）';
+  if (level === '严重') return '计划处理（纳入检修计划）';
+  return '批次处理（集中消缺）';
+}
+
+/** 判定模板（提高真实运维中的录入效率） */
+export const JUDGE_TEMPLATES = {
+  需处理: '经现场影像复核与历史劣化对比，该缺陷已超出可接受范围，判定为需处理。',
+  持续观察: '缺陷程度处于可接受区间，暂不具备处置条件，纳入趋势跟踪，下个巡检周期复测。',
+  无需处理: '结合多角度影像与位置核查，判定为表面瑕疵，不影响叶片气动与结构安全，予以归档。',
+};
+
+let judgeSeq = 0;
+
+/**
+ * 对缺陷事件写入人工判定结论。
+ * 判定为「需处理」时同步把事件置为待派单（否则缺陷无工单可派），
+ * 并把人工确认后的等级回写，处理时限随等级重算。
+ */
+export function applyJudgment(ev, { result, level, handleMode, remark, by = 'admin' } = {}) {
+  const lv = level || ev.level;
+  const rule = ruleById[ev.ruleId] || ruleByType[ev.type];
+  const lvObj = rule?.levels.find((l) => l.level === lv) || { criterion: '人工判定', deadline: 90 };
+
+  ev.level = lv;
+  ev.criterion = lvObj.criterion;
+  // 时限以「判定日」为起点重算，而非发现日——判定才是责任计时起点
+  ev.deadlineAt = new Date(Date.now() + lvObj.deadline * 86400000);
+  ev.daysLeft = lvObj.deadline;
+
+  ev.judge = {
+    id: `JD-${String(++judgeSeq).padStart(4, '0')}`,
+    result,
+    level: lv,
+    handleMode: result === '需处理' ? (handleMode || handleModeOf(lv)) : '不处置',
+    remark: remark || JUDGE_TEMPLATES[result] || '',
+    by,
+    at: new Date(),
+    deadlineDays: lvObj.deadline,
+  };
+
+  if (result === '需处理') {
+    // 未派单 → 进入派单池；已派单/执行中不倒退
+    if (ev.status === '待派单' || !ev.status) ev.status = '待派单';
+    ev.overdue = false;
+  } else {
+    // 无需处理/持续观察：脱离工单流程，直接归档
+    if (!ev.orderId) {
+      ev.status = '已闭环';
+      ev.closedAt = new Date();
+      ev.overdue = false;
+      ev.closedByJudge = true;
+    }
+  }
+  return ev.judge;
+}
+
+/** 某次巡检任务发现的缺陷（含执行工作台实时上报） */
+export function defectsOfTask(taskId) {
+  return events.filter((e) => e.taskId === taskId).sort(
+    (a, b) => ({ 危急: 0, 严重: 1, 一般: 2 }[a.level] - { 危急: 0, 严重: 1, 一般: 2 }[b.level]) || (a.foundAt - b.foundAt),
+  );
+}
+
+/** 待人工判定的缺陷（巡检已上报、尚未判定） */
+export const pendingJudge = () => events.filter((e) => !e.judge && !e.mergedInto && !e.fromMonitor);
 
 export { fmtMD, fmtMDHM, fmtYMD, daysAgo, TODAY, farms, turbines, farmById };

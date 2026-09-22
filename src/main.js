@@ -36,6 +36,8 @@ const routes = [
       /* 巡检管理 */
       { path: 'check/plans', component: () => import('./views/check/PlanView.vue'), meta: { title: '巡检计划' } },
       { path: 'check/tasks', component: () => import('./views/check/TaskView.vue'), meta: { title: '巡检任务' } },
+      { path: 'check/execute', component: () => import('./views/check/ExecuteView.vue'), meta: { title: '巡检执行工作台' } },
+      { path: 'check/report', component: () => import('./views/check/InspectionReportView.vue'), meta: { title: '无人机巡检报告' } },
       { path: 'check/schedules', component: () => import('./views/check/ScheduleView.vue'), meta: { title: '巡检排班' } },
 
       /* 决策分析 */

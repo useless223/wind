@@ -11,6 +11,7 @@
     "start": "node server/index.js"
   },
   "dependencies": {
+    "docx": "^9.7.1",
     "echarts": "^5.6.0",
     "gsap": "^3.12.5",
     "three": "^0.169.0",

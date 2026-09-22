@@ -1,0 +1,10 @@
+import { orderStats, orders } from '../src/mock/order.js';
+import { defectStats, events } from '../src/mock/defect.js';
+import { inspectionSummary, taskStats, defaultReportTask } from '../src/mock/inspection.js';
+console.log('工单 byStatus', JSON.stringify(orderStats.byStatus), 'total', orderStats.total, '闭环率', orderStats.closeRate, '逾期', orderStats.overdue);
+console.log('缺陷判定分布', JSON.stringify(defectStats.byJudge || (()=>{const m={};for(const e of events)if(e.judge)m[e.judge.result]=(m[e.judge.result]||0)+1;return m;})()));
+console.log('pendingJudge', defectStats.pendingJudge, 'needHandle', defectStats.needHandle, 'open', defectStats.open);
+console.log('缺 repair 的工单数', orders.filter(o=>!o.repair).length, '| 缺维修记录的已闭环工单', orders.filter(o=>o.status==='已闭环'&&!o.repair.records.length).length);
+console.log('已闭环工单里验收时间在未来的', orders.filter(o=>o.repair.acceptedAt && o.repair.acceptedAt > new Date()).length);
+console.log('createAt > 现在的工单', orders.filter(o=>o.createdAt > new Date()).length);
+console.log('任务 byStatus', JSON.stringify(inspectionSummary.byStatus), 'pendingJudge', inspectionSummary.pendingJudge, 'needHandle', inspectionSummary.needHandle);

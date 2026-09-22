@@ -61,6 +61,7 @@ import { api } from '../api';
 import { pendingAudit, defectStats } from '../mock/defect.js';
 import { orderStats } from '../mock/order.js';
 import { patrolSummary } from '../mock/patrol.js';
+import { inspectionSummary } from '../mock/inspection.js';
 
 const route = useRoute();
 const router = useRouter();
@@ -89,6 +90,8 @@ const groups = [
   { name: '巡检管理', icon: '✈', children: [
     { name: '巡检计划', path: '/check/plans' },
     { name: '巡检任务', path: '/check/tasks' },
+    { name: '执行工作台', path: '/check/execute' },
+    { name: '巡检报告', path: '/check/report' },
     { name: '巡检排班', path: '/check/schedules' },
   ]},
   { name: '决策分析', icon: '📊', children: [
@@ -109,14 +112,20 @@ const groups = [
   ]},
 ];
 
-/* 待办角标：取自真实数据层的待处理量 */
-const BADGES = {
-  '/diz/audit': pendingAudit().length,
-  '/diz/events': defectStats.open,
-  '/biz/remind': orderStats.overdue,
-  '/check/tasks': patrolSummary.totalTurbines - patrolSummary.coveredTurbines,
-};
-function badgeOf(path) { return BADGES[path] || 0; }
+/* 待办角标：取自真实数据层的待处理量。
+   数据层是可变数组（非响应式对象），所以角标挂在路由变化上重算——
+   页面上做完判定/派单/闭环后跳一步即可看到数字刷新。 */
+const badges = computed(() => {
+  void route.fullPath;
+  return {
+    '/diz/audit': pendingAudit().length,
+    '/diz/events': defectStats.pendingJudge,
+    '/biz/orders': defectStats.pendingOrder,
+    '/biz/remind': orderStats.overdue,
+    '/check/tasks': inspectionSummary.pendingJudge + (inspectionSummary.byStatus['执行中'] || 0),
+  };
+});
+function badgeOf(path) { return badges.value[path] || 0; }
 function groupBadge(g) {
   return g.children.reduce((s, c) => s + badgeOf(c.path), 0);
 }
