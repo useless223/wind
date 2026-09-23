@@ -2,7 +2,7 @@
 services:
   wind-cockpit:
     build: .
-    image: wind-cockpit:1.2-amd64
+    image: wind-cockpit:1.3-amd64
     platform: linux/amd64
     ports:
       - "8080:8080"

@@ -4,7 +4,15 @@ dist
 .gitignore
 *.log
 *.tar.gz
+*.tar
 .DS_Store
 README.md
 docs
 docker-compose.yml
+
+# 参考资料（真实报告 / 方案 PPT / 修订版报告）——不进构建上下文。
+# 这三个文件合计 ~167 MB，且 `COPY . .` 会照单全收；
+# 虽然最终镜像只取 dist + server，不影响产物，但每次构建都要白传一遍 167 MB。
+*.pdf
+*.docx
+*.pptx
