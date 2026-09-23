@@ -1,12 +1,15 @@
 <template>
   <div v-if="task" class="ex">
+    <!-- 闭环流程条：带任务上下文，能直接看出"这条任务卡在第几步" -->
+    <FlowBar :task="task" />
+
     <!-- ① 任务头部 -->
     <AppCard flat>
       <div class="ex__head">
         <div class="ex__head-l">
           <div class="ex__title">
             <b>{{ task.name }}</b>
-            <span class="tag" :style="styleOf(status)">{{ status }}</span>
+            <span class="tag" :style="styleOf(status)">{{ statusLabel(status) }}</span>
             <span v-if="task.priority === '重点'" class="tag" style="color:#7c3aed;border-color:#ddd0fb;background:#f3eefe">重点任务</span>
           </div>
           <div class="ex__sub">
@@ -19,18 +22,39 @@
         </div>
         <div class="ex__head-r">
           <button class="btn" @click="goTasks">返回任务列表</button>
+          <button v-if="status === '计划中'" class="btn btn--primary" @click="dispatch">下发任务</button>
           <button
-            v-if="status === '待执行'"
-            class="btn btn--primary" @click="start"
+            v-else-if="status === '待执行'"
+            class="btn btn--primary" :disabled="!flyable" :title="flyable ? '' : '当前风速超过作业限值，暂不能发起执行'"
+            @click="start"
           >发起执行巡检任务</button>
           <button
             v-else-if="status === '执行中'"
-            class="btn btn--primary" :disabled="!stats.executed" @click="submit"
+            class="btn btn--primary" :disabled="!stats.defects"
+            :title="stats.defects ? '' : '尚未上报任何缺陷：请先执飞并上报 AI 检出结果'"
+            @click="submit"
           >提交缺陷复核（{{ stats.defects }} 处）</button>
-          <button v-else class="btn btn--primary" @click="goReport">查看巡检报告</button>
+          <button v-else-if="status === '待判定'" class="btn btn--primary" @click="goJudge">
+            前往人工判定{{ stats.pendingJudge ? `（剩 ${stats.pendingJudge} 处）` : '' }}
+          </button>
+          <button v-else-if="status === '已判定'" class="btn btn--primary" @click="goReport">出具巡检报告</button>
+          <button v-else class="btn" @click="goReport">查看巡检报告</button>
         </div>
       </div>
       <StatusFlow class="ex__flow" :steps="TASK_STATUS" :status="status" />
+
+      <!-- 下一步引导：当前该做什么、有没有被卡住，一眼能看到 -->
+      <div v-if="act" class="ex__next" :class="{ 'ex__next--done': act.kind === 'done', 'ex__next--block': act.disabled }">
+        <div class="ex__next-main">
+          <span class="ex__next-step">下一步</span>
+          <b>{{ act.disabled ? '暂不可继续' : (act.label || '全流程已闭环') }}</b>
+          <span class="ex__next-desc">{{ act.disabled ? act.disabledReason : act.desc }}</span>
+        </div>
+        <button
+          v-if="act.label" class="btn btn--sm" :class="{ 'btn--primary': !act.disabled }"
+          :disabled="act.disabled" @click="runNext"
+        >{{ act.label }}</button>
+      </div>
     </AppCard>
 
     <!-- ② 指标 -->
@@ -72,6 +96,12 @@
     <!-- ③ 检测环境 -->
     <div class="ex__cols">
       <AppCard title="检测环境条件" :extra="`作业日期 ${task.conditions.date}`">
+        <template #actions>
+          <!-- 风速超限时不能起飞，但必须给出「再要一份报文 / 等作业窗口」的出口，
+               否则演示链路会卡死在待执行（真实系统由调度员等待气象窗口） -->
+          <button class="btn btn--sm" @click="refreshCond">重新校核作业条件</button>
+          <button v-if="!flyable" class="btn btn--sm" @click="waitWindow">等待作业窗口</button>
+        </template>
         <dl class="kv kv--3 ex__cond">
           <div><dt>天气</dt><dd>{{ task.conditions.weather }}</dd></div>
           <div><dt>气温</dt><dd class="mono">{{ task.conditions.temp }} ℃</dd></div>
@@ -86,6 +116,7 @@
         <div class="ex__limit" :class="{ ok: flyable }">
           <b>{{ flyable ? '满足作业条件' : '不满足作业条件' }}</b>
           <span>T/CES 315-2024 规定动态检测风速 ≤ 8 m/s、禁止雨雪天气作业；当前风速 {{ task.conditions.wind }} m/s，阵风 {{ task.conditions.gust }} m/s。</span>
+          <span v-if="task.conditions.source" class="muted">{{ task.conditions.source }}</span>
         </div>
       </AppCard>
 
@@ -117,8 +148,28 @@
       </template>
 
       <div v-if="status === '待执行' || status === '计划中'" class="ex__idle">
-        <p>任务尚未开始执行。点击右上角「发起执行巡检任务」后，系统将按航线模板逐台执飞并回传影像。</p>
-        <p class="muted">下发任务时已生成计划：{{ stats.planned }} 台机位 · {{ task.routeName }} 航线 · 执行班组 {{ task.team }}</p>
+        <p v-if="status === '计划中'">
+          任务尚未下发。计划已制定但执行班组还没接到任务，点击右上角<b>「下发任务」</b>后任务进入待执行。
+        </p>
+        <p v-else>
+          任务尚未开始执行。点击右上角<b>「发起执行巡检任务」</b>后，系统将按航线模板逐台执飞并回传影像。
+        </p>
+        <p v-if="!flyable" class="ex__idle-warn">
+          当前风速 {{ task.conditions.wind }} m/s 超过作业限值 {{ task.conditions.flyLimit }} m/s，不满足起飞条件。
+          可在左侧「检测环境条件」里 <b>重新校核作业条件</b> 或 <b>等待作业窗口</b>。
+        </p>
+        <p class="muted">计划范围：{{ stats.planned }} 台机位 · {{ task.routeName }} 航线 · 执行班组 {{ task.team }} · 执飞设备 {{ task.droneId }}</p>
+      </div>
+
+      <div v-if="status !== '执行中' && status !== '计划中' && status !== '待执行'" class="ex__gate">
+        当前任务状态为「{{ statusLabel(status) }}」，执飞采集仅在<b>执行中</b>状态下开放。
+        <template v-if="status === '待判定'">
+          本批 {{ stats.defects }} 处缺陷已提交复核，请前往
+          <span class="link" @click="goJudge">人工判定</span>。
+        </template>
+        <template v-else>
+          检测数据已冻结，可 <span class="link" @click="goReport">查看巡检报告</span>。
+        </template>
       </div>
 
       <template v-else>
@@ -218,15 +269,21 @@
     </AppCard>
 
     <!-- ⑥ 本任务已上报缺陷 -->
-    <AppCard title="本任务已上报缺陷" :extra="`${stats.defects} 处 · 已判定 ${stats.defectsJudged} 处`">
-      <table class="lut">
+    <AppCard title="本任务已上报缺陷" :extra="`${stats.defects} 处 · 已判定 ${stats.defectsJudged} 处 · 点击行可查看详情并执行判定`">
+      <template #actions>
+        <button v-if="stats.pendingJudge" class="btn btn--sm btn--primary" @click="goJudge">
+          前往人工判定（剩 {{ stats.pendingJudge }} 处）
+        </button>
+        <button v-if="stats.orders" class="btn btn--sm" @click="goOrders">查看维修工单（{{ stats.orders }} 张）</button>
+      </template>
+      <table class="lut lut--click">
         <thead><tr>
           <th style="width:140px">缺陷编号</th><th style="width:70px">机位</th><th style="width:64px">部件</th>
           <th style="width:120px">缺陷类型</th><th style="width:70px">等级</th><th style="width:180px">位置</th>
-          <th style="width:118px">发现时间</th><th style="width:90px">判定</th><th>状态</th>
+          <th style="width:118px">发现时间</th><th style="width:90px">判定</th><th>状态 / 工单</th>
         </tr></thead>
         <tbody>
-          <tr v-for="e in defects" :key="e.id">
+          <tr v-for="e in defects" :key="e.id" @click="gotoEvent(e)">
             <td class="mono">{{ e.code }}</td>
             <td class="mono">{{ e.turbineCode }}</td>
             <td>{{ e.part }}</td>
@@ -236,10 +293,10 @@
             <td class="mono muted">{{ fmt(e.foundAt) }}</td>
             <td>
               <span v-if="e.judge" class="tag" :style="judgeStyle(e.judge.result)">{{ e.judge.result }}</span>
-              <span v-else class="muted">待判定</span>
+              <span v-else class="tag" style="color:#f59e0b;border-color:#f6ddb0;background:#fdf5e6">待判定</span>
             </td>
             <td>
-              <span class="tag" :style="styleOf(e.status)">{{ e.status }}</span>
+              <span class="tag" :style="defectStatusStyle(e)">{{ e.status }}</span>
               <span v-if="e.orderCode" class="mono muted" style="margin-left:8px">{{ e.orderCode }}</span>
             </td>
           </tr>
@@ -261,10 +318,13 @@ import AppCard from '../../components/AppCard.vue';
 import LevelTag from '../../components/LevelTag.vue';
 import DefectThumb from '../../components/DefectThumb.vue';
 import StatusFlow from '../../components/StatusFlow.vue';
+import FlowBar from '../../components/FlowBar.vue';
 import {
   INSPECTION_TASKS, TASK_STATUS, taskById, taskStats, taskDefects, remainingTurbines,
-  startTask, executeTurbine, autoExecute, reportDefect, submitTask, statusStyle,
+  startTask, dispatchTask, executeTurbine, autoExecute, reportDefect, submitTask, statusStyle,
+  archiveTask, taskNextAction, refreshConditions, waitForFlyWindow,
 } from '../../mock/inspection.js';
+import { taskStatusLabel } from '../../mock/flow.js';
 import { DEFECT_RULES } from '../../mock/defect.js';
 
 const route = useRoute();
@@ -285,7 +345,12 @@ const status = computed(() => { tick.value; return task.value ? task.value.statu
 const stats = computed(() => { tick.value; return task.value ? taskStats(task.value) : null; });
 const defects = computed(() => { tick.value; return task.value ? taskDefects(task.value) : []; });
 const remain = computed(() => { tick.value; return task.value ? remainingTurbines(task.value) : []; });
-const flyable = computed(() => task.value ? task.value.conditions.wind <= task.value.conditions.flyLimit : false);
+const flyable = computed(() => { tick.value; return task.value ? task.value.conditions.wind <= task.value.conditions.flyLimit : false; });
+/* 下一步动作统一由数据层给出，页面不再自己拼状态判断 */
+const act = computed(() => { tick.value; return task.value ? taskNextAction(task.value) : null; });
+
+/** 状态显示名：界面说「待下发」而不是数据层的「计划中」 */
+function statusLabel(s) { return taskStatusLabel(s); }
 
 function bump() { tick.value++; }
 function say(m) {
@@ -304,17 +369,49 @@ function judgeStyle(r) {
   const c = { 需处理: '#ff4d5e', 持续观察: '#f59e0b', 无需处理: '#0d9488' }[r] || '#98a6b7';
   return { color: c, borderColor: c + '55', background: c + '14' };
 }
+function defectStatusStyle(e) {
+  const c = e.overdue ? '#ff4d5e' : {
+    待判定: '#f59e0b', 待派单: '#f59e0b', 已派单: '#1668dc', 执行中: '#7c3aed', 待验收: '#0d9488', 已闭环: '#98a6b7',
+  }[e.status] || '#98a6b7';
+  return { color: c, borderColor: c + '55', background: c + '14' };
+}
+
+/** 计划中 → 待执行 */
+function dispatch() {
+  dispatchTask(task.value);
+  bump();
+  say(`任务 ${task.value.code} 已下发，可发起执行巡检任务`);
+}
 
 /** 发起执行 */
 function start() {
+  if (!flyable.value) { say('当前风速超过作业限值 8 m/s，暂不能发起执行；可先「重新校核作业条件」或「等待作业窗口」'); return; }
   startTask(task.value);
   bump();
   say(`任务 ${task.value.code} 已发起执行，可开始执飞采集`);
 }
 
+/** 重新校核作业条件（再取一份现场气象报文） */
+function refreshCond() {
+  const c = refreshConditions(task.value);
+  bump();
+  say(c.wind <= c.flyLimit
+    ? `作业条件已刷新：风速 ${c.wind} m/s，满足起飞条件`
+    : `作业条件已刷新：风速 ${c.wind} m/s，仍超过限值 ${c.flyLimit} m/s，可继续等待作业窗口`);
+}
+
+/** 等待下一个满足起飞条件的作业窗口 */
+function waitWindow() {
+  const c = waitForFlyWindow(task.value);
+  bump();
+  say(c.wind <= c.flyLimit
+    ? `已等到作业窗口：风速回落至 ${c.wind} m/s，可以发起执行`
+    : `暂未等到合适窗口（当前 ${c.wind} m/s），请稍后重试`);
+}
+
 /** 单机执飞 */
 function fly(turbine) {
-  if (!flyable.value) { say('当前风速超过作业限值 8 m/s，暂停执飞'); return; }
+  if (!flyable.value) { say('当前风速超过作业限值，暂停执飞；可在左侧「检测环境条件」等待作业窗口'); return; }
   const r = executeTurbine(task.value, turbine);
   session.value.unshift(r);
   for (const img of r.detected) {
@@ -332,7 +429,7 @@ function fly(turbine) {
 
 /** 批量执飞 */
 function flyBatch(n) {
-  if (!flyable.value) { say('当前风速超过作业限值 8 m/s，暂停执飞'); return; }
+  if (!flyable.value) { say('当前风速超过作业限值，暂停执飞；可在左侧「检测环境条件」等待作业窗口'); return; }
   const list = autoExecute(task.value, n);
   for (const r of list) {
     session.value.unshift(r);
@@ -357,7 +454,7 @@ function reportAll() {
   for (const d of [...pending.value]) { reportDefect(task.value, d.img, { type: d.type, level: d.level }); n++; }
   pending.value = [];
   bump();
-  say(`已上报 ${n} 处缺陷到缺陷库，可进入人工判定`);
+  say(`已上报 ${n} 处缺陷到缺陷库，下一步：提交缺陷复核 → 人工判定`);
 }
 function ignore(d) {
   d.img.auditStatus = '已驳回';
@@ -369,13 +466,36 @@ function ignore(d) {
 
 /** 提交复核 → 待判定 */
 function submit() {
+  if (!stats.value.defects) { say('尚未上报任何缺陷，请先执飞并上报 AI 检出结果'); return; }
   submitTask(task.value);
   bump();
   say(`任务 ${task.value.code} 已提交缺陷复核，请前往「缺陷事件」执行人工判定`);
 }
 
+/** 执行「下一步」按钮（口径来自 taskNextAction） */
+function runNext() {
+  const a = act.value;
+  if (!a || a.disabled) return;
+  if (a.kind === 'dispatch') dispatch();
+  else if (a.kind === 'start') start();
+  else if (a.kind === 'submit') submit();
+  else if (a.kind === 'judge') goJudge();
+  else if (a.kind === 'report') goReport();
+  else if (a.kind === 'archive') { archiveNow(); }
+}
+
+function archiveNow() {
+  archiveTask(task.value);
+  bump();
+  say(`任务 ${task.value.code} 报告已归档`);
+}
+
 function goTasks() { router.push('/check/tasks'); }
 function goReport() { router.push({ path: '/check/report', query: { task: task.value.id } }); }
+function goJudge() { router.push({ path: '/diz/events', query: { task: task.value.id, stage: 'pendingJudge' } }); }
+function goOrders() { router.push({ path: '/biz/orders', query: { task: task.value.id } }); }
+/** 从执行工作台直接下钻到某条缺陷：缺陷详情抽屉里就能完成人工判定与转工单 */
+function gotoEvent(e) { router.push({ path: '/diz/events', query: { task: task.value.id, event: e.id } }); }
 
 watch(() => route.query.task, () => { session.value = []; pending.value = []; });
 </script>
@@ -390,6 +510,30 @@ watch(() => route.query.task, () => { session.value = []; pending.value = []; })
 .ex__sub { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 6px; font-size: 12.5px; color: #6b7c93; }
 .ex__sub em { font-style: normal; color: #d6e0ea; }
 .ex__flow { padding-top: 12px; border-top: 1px dashed #eef2f5; }
+
+/* 下一步引导条 */
+.ex__next {
+  display: flex; align-items: center; gap: 14px; margin-top: 12px;
+  background: #eaf2fd; border: 1px solid #c4dcf8; border-radius: 10px; padding: 10px 14px;
+}
+.ex__next--done { background: #f2f5f8; border-color: #dfe6ee; }
+.ex__next--block { background: #fdf5e6; border-color: #f6ddb0; }
+.ex__next-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ex__next-step {
+  font-size: 11px; color: #1668dc; background: #fff; border: 1px solid #c4dcf8;
+  border-radius: 8px; padding: 0 6px; line-height: 16px; flex: none;
+}
+.ex__next--block .ex__next-step { color: #b4771a; border-color: #f6ddb0; }
+.ex__next--done .ex__next-step { color: #6b7c93; border-color: #dfe6ee; }
+.ex__next-main b { font-size: 13px; color: #1f2d3d; }
+.ex__next-desc { font-size: 12px; color: #6b7c93; }
+.ex__gate {
+  background: #f8fafc; border-radius: 8px; padding: 12px 14px; font-size: 12.5px;
+  color: #45566b; line-height: 1.8;
+}
+.ex__idle-warn { color: #b4771a !important; }
+.lut--click tbody tr { cursor: pointer; }
+.lut--click tbody tr:hover { background: #f7fafd; }
 
 .ex__cols { display: flex; gap: 14px; align-items: flex-start; }
 .ex__cols > * { flex: 1; min-width: 0; }

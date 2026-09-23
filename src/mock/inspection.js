@@ -11,8 +11,8 @@
 import { createRng, round, clamp, fmtYMD, fmtMD, fmtMDHM, daysAgo, TODAY, DAY } from './rng.js';
 import { farms, turbines, turbineById, farmById } from './farm.js';
 import { sorties, sortiesByTurbine, DRONES, TEAMS, ROUTE_TEMPLATES, routeById } from './patrol.js';
-import { events, images, ruleById, ruleByType, genImagesForSortie, confirmImage, defectsOfTask, handleModeOf } from './defect.js';
-import { orders, createOrderFromDefect, assignOrder, startRepair, finishRepair, closeOrder } from './order.js';
+import { events, images, ruleById, ruleByType, genImagesForSortie, confirmImage, defectsOfTask, judgeProgressOfTask, handleModeOf } from './defect.js';
+import { orders, orderById, createOrderFromDefect, assignOrder, startRepair, finishRepair, closeOrder } from './order.js';
 
 const rng = createRng(3152024);
 
@@ -427,16 +427,24 @@ for (const task of INSPECTION_TASKS) {
   }
 }
 
-/* ---------- 一致性收口：还没判定的缺陷不可能已经进入处置流程 ---------- */
+/* ---------- 一致性收口：判定之前不可能已经进入处置流程 ---------- */
 // defect.js 的初始状态是按「缺陷处理时限的消耗度」模拟出来的（时限快用完就大概率已闭环），
-// 这个口径对「存量缺陷」成立，但对「等人工判定的巡检任务缺陷」不成立：
-// 任务还停在待判定，缺陷却已经是已派单/执行中/已闭环，等于「没判定就先修完了」。
-// 这里把这类缺陷统一回落为「待判定」，与任务状态对齐（缺陷列表本就按无判定渲染为待判定）。
+// 这个口径对「无巡检任务归属的存量缺陷」成立，但对「还等着人工判定的巡检任务」不成立：
+// 任务停在执行中/待判定，名下缺陷却已经是已派单/执行中/已闭环，等于「没判定就先修完了」。
+//
+// 判定是按任务批次做的（step4「人工判定是否需处理」），因此口径统一为：
+//   · 尚未进入判定环节的任务（计划中/待执行/执行中/待判定）—— 名下缺陷一律回到「待判定」，
+//     并回收此前为它们生成的维修工单，避免「任务还没判定，工单已经在办」的矛盾；
+//   · 已判定及之后的任务 —— 保持「判定已完成」的既成事实，不作回落。
+const OPEN_TASK_STATES = ['计划中', '待执行', '执行中', '待判定'];
+const recycledOrderIds = new Set();
+
 for (const task of INSPECTION_TASKS) {
-  if (JUDGED_TASK_STATES.includes(task.status)) continue;
+  if (!OPEN_TASK_STATES.includes(task.status)) continue;
   for (const ev of defectsOfTask(task.id)) {
-    if (ev.judge || ev.mergedInto) continue;
-    if (ev.status === '待判定') continue;
+    if (ev.mergedInto) continue;
+    if (ev.orderId) recycledOrderIds.add(ev.orderId);
+    ev.judge = null;
     ev.status = '待判定';
     ev.assignee = null;
     ev.closedAt = null;
@@ -445,7 +453,19 @@ for (const task of INSPECTION_TASKS) {
     ev.orderCode = null;
     ev.orderStatus = null;
     ev.overdue = false;
+    // 时限从「本次上报」重新起算，否则会把上月遗留的剩余天数带到新周期
+    ev.daysLeft = ruleById[ev.ruleId]?.levels.find((l) => l.level === ev.level)?.deadline ?? ev.daysLeft;
+    ev.deadlineAt = new Date(ev.foundAt.getTime() + ev.daysLeft * 86400000);
   }
+}
+
+// 回收工单：这些工单的「来源缺陷」已回到待判定，工单本身不再成立。
+// 不回收会让工单列表里出现指向「未判定缺陷」的孤单，把 缺陷 → 工单 的统计口径搞乱。
+if (recycledOrderIds.size) {
+  for (let i = orders.length - 1; i >= 0; i--) {
+    if (recycledOrderIds.has(orders[i].id)) orders.splice(i, 1);
+  }
+  for (const id of recycledOrderIds) delete orderById[id];
 }
 
 /* ---------- 已出具报告的任务：判定为「需处理」的缺陷必须已生成维修工单 ---------- */
@@ -615,8 +635,14 @@ export function taskSorties(task) {
     .sort((a, b) => b.at - a.at);
 }
 
+/**
+ * 某次巡检任务的缺陷（不含「已合并的重复上报」）。
+ * 同机位同部件同类型的重复检出会互相合并，只保留一条主记录；
+ * 被合并的那条在缺陷列表里本就不展示，若仍计入任务统计，
+ * 会出现「任务显示待判定 20 处，判定页只有 12 处可判」这种永远收不了口的情况。
+ */
 export function taskDefects(task) {
-  return defectsOfTask(task.id);
+  return defectsOfTask(task.id).filter((e) => !e.mergedInto);
 }
 
 export function taskStats(task) {
@@ -646,7 +672,7 @@ export function taskStats(task) {
   };
 }
 
-export const inspectionSummary = (() => {
+function computeInspectionSummary() {
   const byStatus = {};
   for (const s of TASK_STATUS) byStatus[s] = 0;
   for (const t of INSPECTION_TASKS) byStatus[t.status] = (byStatus[t.status] || 0) + 1;
@@ -660,7 +686,28 @@ export const inspectionSummary = (() => {
     pendingJudge: events.filter((e) => e.taskId && !e.judge && !e.mergedInto).length,
     needHandle: events.filter((e) => e.judge?.result === '需处理' && !e.orderId).length,
   };
-})();
+}
+
+/**
+ * 巡检任务聚合。
+ *
+ * ⚠️ 必须走 Proxy 实时重算，不能是模块装载时算好的一次性快照。
+ * 这个对象被任务页指标卡、报告页门槛、侧边栏角标、闭环看板共同消费；
+ * 做成快照的话，用户在工作台推进一步后，指标卡里的「执行中 / 待判定」会原地不动 ——
+ * 数据和列表对不上，是比数字错更糟的体验。同类问题在 orderStats / defectStats 上已修过。
+ */
+export const inspectionSummary = new Proxy({}, {
+  get: (_, k) => computeInspectionSummary()[k],
+  has: (_, k) => k in computeInspectionSummary(),
+  ownKeys: () => Reflect.ownKeys(computeInspectionSummary()),
+  getOwnPropertyDescriptor: (_, k) => (
+    k in computeInspectionSummary()
+      ? { configurable: true, enumerable: true, value: computeInspectionSummary()[k] }
+      : undefined
+  ),
+});
+
+export const inspectionSummarySnapshot = computeInspectionSummary;
 
 /* =========================================================================
  * 六、写操作：制定计划 → 下发 → 发起执行 → 上报缺陷 → 提交复核
@@ -716,6 +763,20 @@ export function launchPlan(plan, { batchLabel } = {}) {
   });
   taskById[task.id] = task;
   task.launchedAt = new Date();
+  return task;
+}
+
+/**
+ * ②′ 下发任务：计划中 → 待执行。
+ * 计划页「下发任务」会直接生成待执行任务，但未来批次的任务是随计划预生成的，
+ * 停在「计划中」——执行工作台必须能把它下发出去，否则这条链路走不下去。
+ */
+export function dispatchTask(task, operator = 'admin') {
+  if (!task || task.status !== '计划中') return task;
+  task.status = '待执行';
+  task.launchedAt = task.launchedAt || new Date();
+  task.dispatchedAt = new Date();
+  task.dispatchedBy = operator;
   return task;
 }
 
@@ -828,6 +889,23 @@ export function markJudged(task, operator = 'admin') {
   return task;
 }
 
+/**
+ * step4 收口：本任务名下缺陷全部有判定结论时，自动把任务由「待判定」推进到「已判定」。
+ *
+ * 这是「生成报告必须先完成人工审核」这条约束的落地点：
+ * 人工判定分散在「缺陷事件」页逐条做，任务状态必须跟着判定进度自己往前走，
+ * 否则任务会永远停在待判定，报告页也就永远拿不到可出具的任务。
+ *
+ * @returns {boolean} 本次调用是否发生了状态推进
+ */
+export function syncTaskJudgement(task, operator = 'admin') {
+  if (!task || task.status !== '待判定') return false;
+  const p = judgeProgressOfTask(task.id);
+  if (!p.allJudged) return false;
+  markJudged(task, operator);
+  return true;
+}
+
 /** 报告出具 / 归档 */
 export function markReported(task, reportNo, operator = 'admin') {
   task.reportNo = reportNo;
@@ -844,10 +922,161 @@ export function archiveTask(task, operator = 'admin') {
   return task;
 }
 
+/* =========================================================================
+ * 六′、流程引导：每一步的「下一步动作」与「报告门槛」
+ * 驾驶舱、任务页、执行工作台、报告页都从这里取口径，避免各页各写一套。
+ * ======================================================================= */
+
+/** 可出具报告的任务状态 */
+export const REPORTABLE_TASK_STATES = ['已判定', '已完成', '已归档'];
+
+/** 当前步骤的下一步动作（供各页统一渲染主按钮与引导文案） */
+export function taskNextAction(task) {
+  if (!task) return null;
+  const st = taskStats(task);
+  switch (task.status) {
+    case '计划中':
+      return {
+        key: 'dispatch', kind: 'dispatch', label: '下发任务',
+        desc: '计划已制定。下发后生成待执行的巡检任务，并通知执行班组。',
+      };
+    case '待执行':
+      return {
+        key: 'start', kind: 'start', label: '发起执行巡检任务',
+        desc: '作业条件、执飞设备与飞手执照已校核，可开始执飞采集。',
+      };
+    case '执行中':
+      return {
+        key: 'submit', kind: 'submit',
+        label: `提交缺陷复核（${st.defects} 处）`,
+        disabled: !st.defects,
+        disabledReason: '尚未上报任何缺陷：请先执飞采集并把 AI 检出的疑似缺陷上报到缺陷库',
+        desc: `已执飞 ${st.executed}/${st.planned} 台。执飞完成后上报缺陷，再提交人工复核。`,
+      };
+    case '待判定':
+      return {
+        key: 'judge', kind: 'judge',
+        label: st.pendingJudge ? `执行人工判定（剩 ${st.pendingJudge} 处）` : '完成人工判定',
+        desc: '全部缺陷给出处理意见后，任务自动进入「已判定」，即可出具报告。',
+      };
+    case '已判定':
+      return {
+        key: 'report', kind: 'report', label: '出具巡检报告',
+        desc: '人工审核已完成，可生成网页版报告并下载 Word 版。',
+      };
+    case '已完成':
+      return {
+        key: 'archive', kind: 'archive', label: '报告归档',
+        desc: `报告 ${task.reportNo || ''} 已出具，归档后本次巡检闭环。`,
+      };
+    default:
+      return { key: 'done', kind: 'done', label: '', desc: '任务已归档，本次巡检全流程闭环完成。' };
+  }
+}
+
+/**
+ * 报告出具门槛：先完成人工判定，才允许生成巡检报告。
+ * 返回 { ok, code, title, desc, action }，视图据此渲染「可出具」或「阻断 + 跳转」。
+ */
+export function reportGate(task) {
+  if (!task) {
+    return {
+      ok: false, code: 'no-task', title: '未选择巡检任务',
+      desc: '请先在上方选择需要出具报告的任务。', action: null,
+    };
+  }
+  const p = judgeProgressOfTask(task.id);
+  const backToExec = { label: '前往执行工作台', to: { path: '/check/execute', query: { task: task.id } } };
+  const toJudge = {
+    label: p.pending ? `前往人工判定（剩 ${p.pending} 处）` : '前往人工判定',
+    to: { path: '/diz/events', query: { task: task.id, stage: 'pendingJudge' } },
+  };
+
+  if (task.status === '计划中' || task.status === '待执行') {
+    return {
+      ok: false, code: 'not-started', title: '任务尚未执行，没有检测数据',
+      desc: `该任务当前状态为「${task.status}」，尚未执飞采集影像。检测报告必须基于实际检测数据生成。`,
+      action: backToExec,
+    };
+  }
+  if (task.status === '执行中') {
+    const st = taskStats(task);
+    return {
+      ok: false, code: 'executing', title: '任务仍在执行中，尚未提交人工判定',
+      desc: `已执飞 ${st.executed}/${st.planned} 台，确认缺陷 ${st.defects} 处。请先在执行工作台提交缺陷复核。`,
+      action: backToExec,
+    };
+  }
+  if (task.status === '待判定') {
+    return {
+      ok: false, code: 'pending-judge', title: '人工判定未完成，暂不能生成报告',
+      desc: `本任务共 ${p.total} 处缺陷，已判定 ${p.judged} 处，仍有 ${p.pending} 处未给出处理意见。按闭环要求，全部缺陷判定完成后才可出具报告。`,
+      action: toJudge,
+    };
+  }
+  // 已判定 / 已完成 / 已归档 —— 再兜底校验一次判定完整性
+  if (!p.allJudged) {
+    return {
+      ok: false, code: 'pending-judge', title: '人工判定未完成，暂不能生成报告',
+      desc: `仍有 ${p.pending} 处缺陷未给出处理意见（共 ${p.total} 处）。`,
+      action: toJudge,
+    };
+  }
+  const label = { 已判定: '待出具', 已完成: '已出具', 已归档: '已归档' }[task.status] || '';
+  return {
+    ok: true, code: 'ok',
+    title: `人工审核已完成（${p.judged}/${p.total} 处已判定），可生成巡检报告`,
+    desc: `报告状态：${label}${task.reportNo ? ' · 编号 ' + task.reportNo : ''}`,
+    action: null,
+  };
+}
+
 /** 可执行机位（尚未执飞） */
 export function remainingTurbines(task) {
   const done = new Set(task.executed.map((x) => x.turbineId));
   return task._scope.filter((t) => !done.has(t.id));
+}
+
+/* =========================================================================
+ * 六″、作业条件校核：风速超限时的出口
+ * 场景：任务已下发、班组已到位，但现场风速 10.3 m/s > 限值 8 m/s 不能起飞。
+ * 真实系统里调度员会「刷新气象报文 → 等下一个作业窗口」，这里给出两个对应动作，
+ * 否则演示链路会卡在「待执行」再也推不动。
+ * ======================================================================= */
+
+/**
+ * 重新校核作业条件：向气象源再要一次现场实测（风速/阵风/能见度都会变）。
+ * 真实系统对接气象 API；演示环境用确定性随机流重采样，并记录观测时间。
+ */
+export function refreshConditions(task) {
+  if (!task) return null;
+  const c = makeConditions(new Date(), task.routeId);
+  c.observedAt = new Date();
+  c.source = '现场实测 · 手动重校';
+  task.conditions = c;
+  return c;
+}
+
+/**
+ * 等待下一个满足起飞条件的作业窗口：
+ * 连续重采样，直到风速 ≤ 作业限值（等价于「等风停」），最多试 max 次。
+ * 演示辅助 —— 真实场景由调度员等待气象窗口，这里一次性推进到窗口出现。
+ */
+export function waitForFlyWindow(task, max = 60) {
+  if (!task) return null;
+  for (let i = 0; i < max; i++) {
+    const c = makeConditions(new Date(), task.routeId);
+    c.observedAt = new Date();
+    c.source = `等待作业窗口 · 第 ${i + 1} 次报文`;
+    task.conditions = c;
+    if (c.wind <= c.flyLimit) return c;
+  }
+  return task.conditions;
+}
+
+/** 作业条件是否满足起飞（T/CES 315-2024：动态检测风速 ≤ 8 m/s） */
+export function isFlyable(task) {
+  return !!task && task.conditions.wind <= task.conditions.flyLimit;
 }
 
 /* =========================================================================
@@ -872,18 +1101,22 @@ export const defaultReportTask = (() => {
 })();
 
 /**
- * 演示任务：状态为「待判定」、缺陷数在 4~12 之间，适合完整走一遍
- * 「上报缺陷 → 人工判定 → 出报告 → 派工单 → 维修 → 关闭」而不至于点击过多次。
+ * 演示任务：优先给出「下一步马上能做动作」的任务，让引导卡点进去就能接着走。
+ * 优先级：待执行（可直接发起执行）> 计划中（需先下发）> 执行中（可执飞/提交复核）> 待判定（可去判定）。
+ * 不宜直接给「待判定」——那是流程的后半段，点进去反而没有可执行的下一步。
  */
 export const demoTask = (() => {
-  const cands = INSPECTION_TASKS.filter((t) => {
-    const s = taskStats(t);
-    return t.status === '待判定' && s.pendingJudge >= 4 && s.pendingJudge <= 12;
-  });
-  const pool = cands.length ? cands : INSPECTION_TASKS.filter((t) => t.status === '待判定');
-  return pool.slice().sort(
-    (a, b) => taskStats(a).orders - taskStats(b).orders || taskStats(a).defects - taskStats(b).defects,
-  )[0] || null;
+  const PREF = ['待执行', '计划中', '执行中', '待判定'];
+  for (const s of PREF) {
+    const pool = INSPECTION_TASKS.filter((t) => t.status === s);
+    if (!pool.length) continue;
+    if (s === '待判定') {
+      // 待判定里挑缺陷最少的，避免演示时要点几十次
+      return pool.slice().sort((a, b) => taskStats(a).pendingJudge - taskStats(b).pendingJudge)[0];
+    }
+    return pool.slice().sort((a, b) => new Date(a.start) - new Date(b.start))[0];
+  }
+  return INSPECTION_TASKS[0] || null;
 })();
 
 /** 待判定任务（判定的入口列表） */

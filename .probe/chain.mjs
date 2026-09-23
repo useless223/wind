@@ -2,9 +2,9 @@
    ①制定计划 → ②发起执行 → ③上报缺陷 → ④人工判定 → ⑤巡检报告
    → ⑥工单指派 → ⑦执行维修 → ⑧关闭工单 */
 import {
-  INSPECTION_PLANS, INSPECTION_TASKS, createInspectionPlan, launchPlan, startTask,
+  INSPECTION_PLANS, INSPECTION_TASKS, createInspectionPlan, launchPlan, startTask, dispatchTask,
   executeTurbine, reportDefect, submitTask, markJudged, markReported, archiveTask,
-  taskStats, inspectionSummary,
+  taskStats, inspectionSummary, reportGate, syncTaskJudgement,
 } from '../src/mock/inspection.js';
 import { events, applyJudgment, defectStats, defectsOfTask } from '../src/mock/defect.js';
 import {
@@ -62,7 +62,7 @@ ck('③ 缺陷已上报到缺陷库', events.length === events0 + reportN, `新�
 ck('缺陷携带任务归属', made.every((e) => e.taskId === task.id && e.taskCode === task.code), made[0].code);
 ck('缺陷关联计划编号', made.every((e) => e.planCode === plan.code || e.planId === plan.id));
 ck('缺陷初始未判定', made.every((e) => !e.judge));
-ck('缺陷进入待派单池前状态', made.every((e) => e.status === '待派单'), made[0].status);
+ck('缺陷上报后状态=待判定（未判定不进派单池）', made.every((e) => e.status === '待判定'), made[0].status);
 const st3 = taskStats(task);
 ck('任务统计实时联动', st3.defects >= reportN && st3.pendingJudge >= reportN, `缺陷 ${st3.defects} · 未判 ${st3.pendingJudge}`);
 ck('全局待判定数上升', defectStats.pendingJudge >= reportN, String(defectStats.pendingJudge));
@@ -90,12 +90,16 @@ ck('判定人/时间/模板备注留痕', !!j1.by && !!j1.at && !!j1.remark);
 applyJudgment(crit, { result: '需处理', handleMode: '立即处理（抢修）', by: '孙涛' });
 ck('危急缺陷判定为立即处理', crit.judge.handleMode === '立即处理（抢修）');
 
-console.log('\n===== ⑤ 提交复核 → 巡检报告 =====');
+console.log('\n===== ⑤ 提交复核 → 人工判定收口 → 巡检报告 =====');
 submitTask(task, '陈鹏');
 ck('提交复核后状态=待判定', task.status === '待判定', task.status);
 ck('任务状态自洽：本任务无未判定缺陷', taskStats(task).pendingJudge === 0, `未判 ${taskStats(task).pendingJudge}`);
-markJudged(task, '孙涛');
-ck('判定完成 → 状态=已判定', task.status === '已判定', task.status);
+// 报告门槛：人工审核没做完不允许出具报告
+ck('⑤ 报告门槛：判定未完成时禁止出具', reportGate(task).ok === false, reportGate(task).code);
+const gate0 = reportGate(task);
+ck('⑤ 报告门槛给出阻断原因与跳转', !!gate0.title && !!gate0.action, gate0.action?.label);
+ck('⑤ 判定已全部完成 → 自动推进到已判定', syncTaskJudgement(task, '孙涛') === true && task.status === '已判定', task.status);
+ck('⑤ 已判定后可出具报告', reportGate(task).ok === true, reportGate(task).code);
 const rpt = buildInspectionReport(task);
 ck('⑤ 报告生成成功', rpt.chapters.length >= 8, `${rpt.chapters.length} 章 / ${rpt.chapters.reduce((s, c) => s + c.sections.length, 0)} 节`);
 ck('报告编号符合归档规则', /^XJBG-/.test(rpt.no || ''), rpt.no);
@@ -108,6 +112,18 @@ ck('报告出具后任务状态推进', ['已完成', '已归档'].includes(task
 archiveTask(task, '孙涛');
 ck('任务归档', task.status === '已归档' && !!task.archivedAt);
 ck('报告任务进可出具清单', reportableTasks().some((t) => t.id === task.id));
+
+console.log('\n===== ⑤′ 未执行任务不允许出报告 =====');
+const draftPlan = createInspectionPlan({
+  farmId: 'ZB2', routeId: 'RT-BLADE', name: '', cycle: '每月', priority: '常规',
+  start: '2026-09-23', end: '2026-09-29', team: '坝上巡检一班', droneId: 'UAV-01',
+  basis: '验证报告门槛', purpose: '验证报告门槛',
+});
+const draftTask = launchPlan(draftPlan, { batchLabel: 9 });
+ck('待执行任务 → 报告门槛拦截', reportGate(draftTask).ok === false, reportGate(draftTask).code);
+startTask(draftTask, '孙涛');
+ck('执行中任务 → 报告门槛拦截', reportGate(draftTask).ok === false, reportGate(draftTask).code);
+ck('计划中任务 → 报告门槛拦截', reportGate({ ...draftTask, status: '计划中' }).ok === false);
 
 console.log('\n===== ⑥ 按审核结论派发维修工单 =====');
 const o1 = createOrderFromDefect(made[0], { team: '坝上检修一班', owner: '张伟', operator: '孙涛' });

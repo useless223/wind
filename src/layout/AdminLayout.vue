@@ -62,6 +62,7 @@ import { pendingAudit, defectStats } from '../mock/defect.js';
 import { orderStats } from '../mock/order.js';
 import { patrolSummary } from '../mock/patrol.js';
 import { inspectionSummary } from '../mock/inspection.js';
+import { flowBoard } from '../mock/flow.js';
 
 const route = useRoute();
 const router = useRouter();
@@ -88,6 +89,7 @@ const groups = [
     { name: '工单催办', path: '/biz/remind' },
   ]},
   { name: '巡检管理', icon: '✈', children: [
+    { name: '闭环总览', path: '/check/flow' },
     { name: '巡检计划', path: '/check/plans' },
     { name: '巡检任务', path: '/check/tasks' },
     { name: '执行工作台', path: '/check/execute' },
@@ -118,6 +120,8 @@ const groups = [
 const badges = computed(() => {
   void route.fullPath;
   return {
+    /* 闭环总览的角标 = 八步里所有积压之和，是"整条巡检还剩多少活"的单一数字 */
+    '/check/flow': flowBoard().reduce((s, x) => s + x.pending, 0),
     '/diz/audit': pendingAudit().length,
     '/diz/events': defectStats.pendingJudge,
     '/biz/orders': defectStats.pendingOrder,

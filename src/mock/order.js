@@ -69,7 +69,7 @@ for (const ev of events) {
 
   const w = ev.level === '危急' ? [0, 8, 22, 18, 52] : ev.level === '严重' ? [6, 16, 20, 14, 44] : [22, 18, 14, 10, 36];
   // 计划完工日期已过：工单绝大多数应已闭环，仅少数遗留形成逾期（真实运维场景中逾期占比约 5%~8%）
-  const planEndPassed = planEnd < new Date();
+  const planEndPassed = planEnd < TODAY;
   let status;
   if (planEndPassed) {
     const r = rng.next();
@@ -80,7 +80,7 @@ for (const ev of events) {
   }
   const closed = status === '已闭环';
   const started = ['执行中', '待验收', '已闭环'].includes(status);
-  const overdue = !closed && planEnd < new Date();
+  const overdue = !closed && planEnd < TODAY;
   const needStop = rng.next() < 0.82; // 高空作业普遍需要停机
 
   const actualStart = started ? new Date(planStart.getTime() + rng.int(-1, 4) * 86400000) : null;
@@ -149,7 +149,7 @@ for (let i = 0; i < 42; i++) {
   const planStart = daysAgo(rng.int(-12, 26));
   const planEnd = new Date(planStart.getTime() + rng.int(1, 4) * 86400000);
   const w = [12, 16, 18, 12, 42];
-  const planEndPassed = planEnd < new Date();
+  const planEndPassed = planEnd < TODAY;
   let status;
   if (planEndPassed) {
     const r = rng.next();
@@ -176,7 +176,7 @@ for (let i = 0; i < 42; i++) {
     pos: '机组整体',
     action: p.name,
     status,
-    overdue: !closed && planEnd < new Date(),
+    overdue: !closed && planEnd < TODAY,
     team: status === '待派单' ? null : rng.pick(TEAMS),
     owner: status === '待派单' ? null : rng.pick(PERSONS),
     reporter: '系统自动生成',
@@ -365,8 +365,32 @@ export const orderStats = new Proxy({}, {
 /** 工单状态计数（供看板直接调用） */
 export const orderStatsSnapshot = computeOrderStats;
 
-/** 近 30 天每日新增工单 */
-export const orderTrend = (() => {
+/**
+ * 实时数组视图。
+ * 演示环境支持在线派单/维修/验收，工单集合随时会变（inspection.js 还会在装载时
+ * 回收「任务尚未判定」的工单）。若把这些聚合结果在模块装载时一次性算成常量，
+ * 看板就会和 orderStats / 工单列表对不上。这里包一层 Proxy，读取时才重算。
+ */
+function liveArray(build) {
+  return new Proxy([], {
+    get(_, k) {
+      const arr = build();
+      const v = arr[k];
+      return typeof v === 'function' ? v.bind(arr) : v;
+    },
+    has: (_, k) => k in build(),
+    ownKeys: () => Reflect.ownKeys(build()),
+    getOwnPropertyDescriptor: (_, k) => {
+      const arr = build();
+      return k in arr
+        ? { configurable: true, enumerable: true, value: arr[k] }
+        : undefined;
+    },
+  });
+}
+
+/** 近 30 天每日新增/闭环工单 */
+export const orderTrend = liveArray(() => {
   const out = [];
   for (let d = 29; d >= 0; d--) {
     const day = daysAgo(d);
@@ -376,21 +400,21 @@ export const orderTrend = (() => {
     out.push({ date: fmtMD(day), full: fmtYMD(day), created, closed });
   }
   return out;
-})();
+});
 
 /** 工单类型构成 */
-export const orderCategoryRank = (() => {
+export const orderCategoryRank = liveArray(() => {
   const m = {};
   for (const o of orders) m[o.category] = (m[o.category] || 0) + 1;
   return Object.entries(m)
     .map(([name, value]) => ({ name, value }))
     .sort((a, b) => b.value - a.value);
-})();
+});
 
 /** 超期工单（催办列表） */
-export const overdueOrders = orders
+export const overdueOrders = liveArray(() => orders
   .filter((o) => o.overdue)
-  .sort((a, b) => a.planEnd - b.planEnd);
+  .sort((a, b) => a.planEnd - b.planEnd));
 
 /* =========================================================================
  * 检修作业闭环写操作
@@ -453,7 +477,9 @@ export function buildSteps(order) {
   return order.steps;
 }
 
-let createSeq = 0;
+/* 这里原本另有一个 createSeq 计数器，只被一个从未被读取的局部变量递增，
+   属于死代码且会遮蔽模块级 seq，已移除：工单编号统一由上面的 seq 单调递增产出，
+   避免两套计数器不同步导致工单编号撞号。 */
 
 /* 缺陷转单的费用估算基准（元）与等级系数：给一个能自圆其说的量级，
    避免新建工单在「预计费用」一栏显示 ¥0。 */
@@ -466,8 +492,14 @@ export function createOrderFromDefect(ev, {
 } = {}) {
   const t = turbineById[ev.turbineId];
   const rule = ruleByType[ev.type];
-  const n = orders.length + 1;
-  const seq = ++createSeq;
+  /* 工单序号必须取自与「加载期批量生成」同一个单调计数器 seq。
+     早期实现用 orders.length + 1 推编号 —— 但 orders.length 并不等于 seq 的当前值
+     （模块加载期 events 会被后续加载的模块继续追加，工单总量因此随加载顺序变化），
+     于是新工单会与已有工单撞号：实测在特定加载顺序下出现 38 组重复 WD 编号，
+     同一 id 既有「缺陷处理」又有「技改」工单，工单列表的 ?order= 深链会跳到另一张单上。
+     顺带删掉原先的 `const seq = ++createSeq` —— 它是个从未被读取的死变量，
+     而且会遮蔽模块级 seq，使这里无法直接使用 ++seq。 */
+  const n = ++seq;
   const now = new Date();
   const start = planStart ? new Date(planStart) : now;
   // 响应时限：危急 1 天、严重 3 天、一般 15 天（与演示数据口径一致）

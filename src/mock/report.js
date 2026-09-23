@@ -140,7 +140,56 @@ export const CAUSE_LIBRARY = {
     factors: ['防水封堵层老化开裂', '基础环周边回填土排水不畅', '地下水位季节性上升'],
     trend: '腐蚀沿基础环周长扩展；出现裂纹后需评估基础承载安全性。',
   },
+  /* ---------------- 混凝土塔筒（混塔）病害成因 ---------------- */
+  混凝土裂缝: {
+    mechanism: '混凝土在温度应力、收缩约束与交变风载共同作用下开裂。预制环片的水平/垂直拼接缝、门框洞口转角、预埋件周边是应力集中区，裂缝多由此起始；网状裂缝多为表层干缩与碳化产物，线状或贯穿裂缝才指向结构受力问题。',
+    factors: ['坝上昼夜温差大（年温差可达 50 ℃ 以上），温度应力反复作用', '预制环片拼接缝结构胶密实度不足，形成局部应力集中', '门框洞口、预埋件周边截面削弱，配筋构造应力集中', '运输吊装支点处的隐性损伤未及时处理'],
+    trend: '网状裂缝长期稳定；线状裂缝年扩展约 10~50mm，一旦形成渗水通道，冻融循环会显著加速其扩展。',
+  },
+  混凝土剥落: {
+    mechanism: '保护层碳化或裂缝渗水后钢筋锈蚀膨胀（体积可增大约 2~6 倍）顶裂保护层形成剥落。高空部位的剥落块体直接影响下方设备与人员安全。',
+    factors: ['保护层厚度不足或浇筑振捣不密实', '裂缝渗水导致钢筋锈蚀', '冻融循环使表层混凝土逐层剥蚀'],
+    trend: '剥落面积随锈蚀发展逐年增大；出现露筋后劣化速率提升约 2~3 倍。',
+  },
+  蜂窝麻面: {
+    mechanism: '浇筑振捣不密实或模板漏浆，表层砂浆缺失、石子外露形成蜂窝；麻面为表面缺浆起砂。二者本身不直接受载，但构成水分与 CO₂ 的侵入通道。',
+    factors: ['预制环片浇筑振捣不到位、模板拼缝漏浆', '脱模剂涂刷不均导致表层起砂', '冻融与风沙长期磨蚀'],
+    trend: '属非结构性缺陷、扩展缓慢，但处于冻融影响区域时会逐年加深。',
+  },
+  露筋: {
+    mechanism: '保护层不足、剥落或裂缝扩展导致钢筋外露，接触水汽与氧后锈蚀，锈胀进一步顶裂混凝土，形成「露筋 → 锈胀 → 更多露筋」的恶性循环。',
+    factors: ['保护层厚度不足或垫块移位', '剥落与裂缝未及时封闭', '高湿、盐雾或冻融环境加速锈蚀'],
+    trend: '恶性循环一旦启动，同截面劣化速度明显加快，应在下个检修周期前处理。',
+  },
+  渗水泛碱: {
+    mechanism: '水沿裂缝、拼接缝或预埋件缝隙进入筒壁，溶解析出混凝土中的可溶性盐类，在表面析出白色结晶（泛碱/白华）。泛碱本身是「结果」，真正的问题是看不见的渗流通道。',
+    factors: ['拼接缝密封失效、裂缝未封闭', '预埋件周边界面存在缝隙', '排水孔堵塞导致积水倒灌'],
+    trend: '反复干湿交替会加速表层劣化；冬季冻融时渗水区成为最薄弱环节。',
+  },
+  接缝密封失效: {
+    mechanism: '预制环片拼接缝的密封胶老化脱落，或水平接缝结构胶密实度不足。后者会改变接缝处的传力方式，使局部应力集中，是混塔开裂失效的关键薄弱环节。',
+    factors: ['密封胶超出设计寿命未更换', '拼接缝隙超差、错台导致密封胶无法连续施工', '结构胶灌注不密实、内部存在空腔'],
+    trend: '行业已发现多起水平接缝结构胶密实度不足导致塔架开裂失效的案例，属需优先排查项。',
+  },
+  混凝土碳化: {
+    mechanism: '空气中的 CO₂ 渗入混凝土孔隙，与碱性水化物反应降低 pH 值。当碳化前锋到达钢筋表面，钢筋钝化膜破坏，在水分与氧充足时开始锈蚀。',
+    factors: ['混凝土保护层偏薄或密实度不足', '表层裂缝与蜂窝麻面提供 CO₂ 侵入通道', '高湿环境加速碳化进程'],
+    trend: '碳化深度随龄期近似抛物线增长，达钢筋层后锈蚀风险显著上升；属可测、可通过表面封闭干预的渐进劣化。',
+  },
 };
+
+/* =========================================================================
+ * 结构性缺陷类型（报告评价口径）
+ *   "是不是结构性"是评价口径而非数据属性 —— 数据层只描述「是什么」，
+ *   由报告层判定它对构件承载力/结构安全的影响，因此这张表放在报告侧维护。
+ *   判定标准：是否直接削弱构件承载力，或是否构成可导致结构失效的劣化通道。
+ *   注：混凝土裂缝需按等级区分（网状多非结构、贯穿为结构），故不整体列入。
+ * ======================================================================= */
+export const STRUCTURAL_TYPES = new Set([
+  '叶片裂纹', '雷击损伤', '机舱罩开裂', '基础环腐蚀',
+  /* 混凝土塔筒（混塔） */
+  '露筋', '接缝密封失效', '混凝土碳化', '混凝土剥落',
+]);
 
 /* =========================================================================
  * 三、工具
@@ -286,11 +335,72 @@ export function buildInspectionReport(task) {
   const trend = degradationTrend(defects);
 
   const criticals = byLevel.危急;
-  const structural = defects.filter((d) => ['叶片裂纹', '雷击损伤', '机舱罩开裂', '基础环腐蚀'].includes(d.type));
+  /* 结构性缺陷判定统一走 STRUCTURAL_TYPES（见文件上部）。原先这张名单以内联数组写在
+     这里，补充混塔混凝土缺陷时极易漏改；提取为具名常量后，"哪些算结构性"成为单一真源。 */
+  const structural = defects.filter((d) => STRUCTURAL_TYPES.has(d.type));
   const structuralRatio = defects.length ? round((structural.length / defects.length) * 100, 1) : 0;
 
   // 缺陷密度（台均缺陷数）
   const density = covered.size ? round(defects.length / covered.size, 1) : 0;
+
+  /* ---- 总体视图：健康度评分 / 部件风险排序 / 分级处置口径 ----
+     这一组口径是「报告结论需要对缺陷进行评价和分级」的落点。
+     只给出缺陷清单和等级分布，业主仍然回答不了"哪个部位最该先修、为什么"；
+     而按「处数」排序会把大量轻微缺陷顶到前面，掩盖少量高危缺陷。
+     因此这里按「等级权重 × 处数」算风险指数，并对整机给出可比较的健康度评分。 */
+  const RISK_WEIGHT = { 危急: 10, 严重: 3, 一般: 1 };
+  const perTurbine = (n) => (covered.size ? round(n / covered.size, 2) : 0);
+
+  // 健康度：按台均缺陷加权扣分（不按绝对数，否则大批次任务天然评分低，无法跨批次比较）
+  const healthPenalty = round(
+    perTurbine(byLevel.危急.length) * 8
+    + perTurbine(byLevel.严重.length) * 3
+    + perTurbine(byLevel.一般.length) * 0.6,
+    1,
+  );
+  const healthScore = clamp(round(100 - healthPenalty, 1), 0, 100);
+  const healthGrade = healthScore >= 90 ? '良好' : healthScore >= 75 ? '一般' : healthScore >= 60 ? '较差' : '差';
+
+  // 部件风险排序：按风险指数而不是缺陷数排序
+  const riskByPart = byPart
+    .map((p) => {
+      const items = defects.filter((d) => d.part === p.name);
+      const cnt = { 危急: 0, 严重: 0, 一般: 0 };
+      for (const d of items) cnt[d.level] = (cnt[d.level] || 0) + 1;
+      const risk = items.reduce((s, d) => s + (RISK_WEIGHT[d.level] ?? 1), 0);
+      return {
+        name: p.name, count: p.value, risk, ...cnt,
+        worst: cnt.危急 ? '危急' : cnt.严重 ? '严重' : cnt.一般 ? '一般' : '—',
+      };
+    })
+    .sort((a, b) => b.risk - a.risk || b.count - a.count);
+  const riskTotal = riskByPart.reduce((s, x) => s + x.risk, 0) || 1;
+
+  // 分级处置口径：等级 → 处置要求 → 时限 → 责任角色
+  const GRADE_DISPOSAL = [
+    {
+      level: '危急', count: byLevel.危急.length,
+      requirement: '立即停机隔离；72 h 内出具专项维修方案，修复后复测验收',
+      deadline: '立即 / 72 h', owner: '运行值班 + 技术负责人',
+    },
+    {
+      level: '严重', count: byLevel.严重.length,
+      requirement: '30 天内完成消缺；修复前加密监测，禁止带缺陷进入下一检修周期',
+      deadline: '30 天', owner: '检修班组（工作票）',
+    },
+    {
+      level: '一般', count: byLevel.一般.length,
+      requirement: '纳入下次计划检修批次集中消缺；记录归档并纳入复测清单',
+      deadline: '90~180 天', owner: '运维计划',
+    },
+  ];
+
+  // 复测周期：按「段内最高等级」定，不按缺陷数量定
+  const remeasure = criticals.length
+    ? '存在危急缺陷，修复后首年每月复测一次，连续 3 个月无扩展方可转为常规周期'
+    : byLevel.严重.length
+      ? '存在严重缺陷，复测周期不少于每 6 个月一次，直至消缺验收合格'
+      : '仅一般缺陷，按 6~12 个月常规巡检周期复测，重点跟踪成片分布的网状裂缝区域';
 
   /* ---- 典型缺陷：按等级优先取，附影像 ---- */
   const typical = defects
@@ -330,6 +440,16 @@ export function buildInspectionReport(task) {
       ? `本次检出危急缺陷 ${criticals.length} 处，已按 NB/T 10561-2021 要求停机处置，并按标准要求在 72 h 内出具专项维修方案。`
       : '本次未检出危急缺陷，机组可按计划运行。',
   );
+  /* 分级结论是"报告要对缺陷作出评价"的落脚点：业主看完整份清单，最终要拿到的是
+     「整体什么水平、哪些必须限期处理、多久后复查」三个判断，而不是一堆并列的缺陷条目。 */
+  conclusion.push(
+    `分级结论：按「一般 / 严重 / 危急」三级口径评定，本次整机健康度 ${healthScore} 分（${healthGrade}）；`
+    + `处置要求为 ${GRADE_DISPOSAL.map((g) => `${g.level} ${g.count} 处（${g.deadline}）`).join('、')}；`
+    + (riskByPart.length
+      ? `风险最集中的部位为「${riskByPart[0].name}」，占全部风险的 ${pct(riskByPart[0].risk, riskTotal)}%，建议优先安排处置资源。`
+      : ''),
+  );
+  conclusion.push(`复测建议：${remeasure}。`);
 
   /* ---- 章节 ---- */
   const chapters = [];
@@ -551,15 +671,28 @@ export function buildInspectionReport(task) {
         note: '注：本批次为月度巡检计划中的一个批次，仅覆盖本批计划机位；全场机位由月度计划各批次依次覆盖。',
       },
       {
-        no: '4.2', title: '缺陷等级分布',
+        no: '4.2', title: '缺陷分级评价',
         paras: [
           `本次缺陷以${byLevel.一般.length >= byLevel.严重.length ? '一般' : '严重'}等级为主，`
-          + `占全部缺陷的 ${Math.max(pct(byLevel.一般.length, defects.length), pct(byLevel.严重.length, defects.length))}%。`,
+          + `占全部缺陷的 ${Math.max(pct(byLevel.一般.length, defects.length), pct(byLevel.严重.length, defects.length))}%。`
+          + `按等级加权扣分后，整机健康度评分为 ${healthScore} 分（${healthGrade}），`
+          + `${healthScore >= 90 ? '机组整体状态良好，缺陷以非结构性表观问题为主。' : healthScore >= 75 ? '机组整体状态一般，存在需要限期处理的项目。' : '机组整体状态较差，存在多项需优先处置的缺陷，建议缩短复测周期。'}`,
           criticals.length
             ? `检出危急缺陷 ${criticals.length} 处，分布于 ${new Set(criticals.map((c) => c.turbineCode)).size} 台机组，已在检测当日通知运行值班安排停机检查。`
             : '本次未检出危急缺陷。',
+          '分级不是按缺陷尺寸排个序，而是要同时回答"是否影响构件承载力、是否构成劣化通道、扩展速度多快"三个问题，'
+          + '并据此给出可执行的处置时限与责任角色。本次三级评价结论如下：',
         ],
         chart: 'levelPie',
+        table: {
+          head: ['等级', '本次处数', '占比', '处置要求', '时限', '责任角色'],
+          widths: [10, 11, 9, 40, 15, 15],
+          rows: GRADE_DISPOSAL.map((g) => [
+            g.level, String(g.count), `${pct(g.count, defects.length)}%`, g.requirement, g.deadline, g.owner,
+          ]),
+        },
+        note: `注：健康度 = 100 −（台均危急×8 + 台均严重×3 + 台均一般×0.6），按台均口径计，可跨批次横向比较；`
+          + `复测周期按段内最高等级确定 —— ${remeasure}。`,
       },
       {
         no: '4.3', title: '缺陷类型分布',
@@ -612,6 +745,30 @@ export function buildInspectionReport(task) {
             String(f.count), `${f.ratio}%`, f.worst,
           ]),
         } : null,
+      },
+      {
+        no: '4.6', title: '总体视图与处置优先级',
+        paras: [
+          '把全部缺陷按「部件」汇总，可以回答一个逐条清单回答不了的问题：该先从哪里下手。'
+          + '下表的「风险指数」按「危急×10 + 严重×3 + 一般×1」计算，刻意不按缺陷处数排序 ——'
+          + '成片分布的轻微缺陷（如网状裂缝）数量最多，却未必是最该先处理的；'
+          + '少量高危缺陷（如贯穿裂缝、露筋、接缝密封失效）才决定结构安全。',
+          riskByPart.length
+            ? `本次风险指数最高的部位为「${riskByPart[0].name}」（风险指数 ${riskByPart[0].risk}，`
+              + `共 ${riskByPart[0].count} 处，最高等级 ${riskByPart[0].worst}），占全部风险的 ${pct(riskByPart[0].risk, riskTotal)}%，`
+              + `处置资源应优先投向该部位。`
+            : '本次无缺陷记录。',
+        ],
+        table: {
+          head: ['排序', '部件', '缺陷数', '危急', '严重', '一般', '风险指数', '占全部风险'],
+          widths: [8, 15, 12, 10, 10, 10, 14, 15],
+          rows: riskByPart.map((x, i) => [
+            String(i + 1), x.name, String(x.count), String(x.危急), String(x.严重), String(x.一般),
+            String(x.risk), `${pct(x.risk, riskTotal)}%`,
+          ]),
+        },
+        note: '注：风险指数为「处置排序」口径，不等同于结构安全评定结论；'
+          + '结构安全的最终判定需结合无损检测（超声波相控阵、回弹、钻芯）与承载能力复核。',
       },
     ],
   });

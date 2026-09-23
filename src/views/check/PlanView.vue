@@ -1,25 +1,6 @@
 <template>
   <div class="page">
-    <!-- 航线模板 -->
-    <AppCard title="航线模板" extra="叶片 / 塔筒 / 机舱 / 场区四类标准作业航线">
-      <div class="tpl">
-        <div v-for="t in ROUTE_TEMPLATES" :key="t.id" class="tpl__card">
-          <div class="tpl__head">
-            <b>{{ t.name }}</b>
-            <span class="tag" style="color:#1668dc;border-color:#c4dcf8;background:#eaf2fd">{{ t.object }}</span>
-          </div>
-          <p class="tpl__desc">{{ t.desc }}</p>
-          <dl class="tpl__kv">
-            <div><dt>覆盖范围</dt><dd>{{ t.partScope }}</dd></div>
-            <div><dt>单机时长</dt><dd class="mono">{{ t.minutes[0] }}~{{ t.minutes[1] }} min</dd></div>
-            <div><dt>单机影像</dt><dd class="mono">{{ t.photos[0] }}~{{ t.photos[1] }} 张</dd></div>
-            <div><dt>飞行高度</dt><dd>{{ t.altitude }}</dd></div>
-            <div><dt>识别模型</dt><dd>{{ t.model }}</dd></div>
-            <div><dt>模板编号</dt><dd class="mono">{{ t.id }}</dd></div>
-          </dl>
-        </div>
-      </div>
-    </AppCard>
+    <FlowBar current="plan" />
 
     <!-- 筛选 -->
     <div class="filters">
@@ -40,6 +21,7 @@
 
     <!-- 计划表 -->
     <AppCard title="巡检计划" extra="计划下发后自动生成巡检任务与排班">
+      <div class="pt__scroll">
       <table class="pt">
         <thead>
           <tr>
@@ -74,12 +56,36 @@
             <td><span class="tag" :style="planStatusStyle(p)">{{ planStatus(p) }}</span></td>
             <td @click.stop>
               <span class="link" @click="open(p)">详情</span>
-              <span class="link" style="margin-left:10px" @click="launch(p)">下发任务</span>
+              <span class="link" style="margin-left:10px" @click="launch(p)">下发计划</span>
             </td>
           </tr>
           <tr v-if="!filtered.length"><td colspan="12" class="empty-state">无匹配计划</td></tr>
         </tbody>
       </table>
+      </div>
+    </AppCard>
+
+    <!-- 航线模板：属于配置型内容。
+         原来摆在首屏最上方，把"计划列表"这个真正的工作对象挤到折叠线以下，
+         进来第一眼看到的是一堆只在新建计划时才用到的常量，故下移至列表之后。 -->
+    <AppCard title="航线模板" extra="叶片 / 塔筒 / 机舱 / 场区四类标准作业航线">
+      <div class="tpl">
+        <div v-for="t in ROUTE_TEMPLATES" :key="t.id" class="tpl__card">
+          <div class="tpl__head">
+            <b>{{ t.name }}</b>
+            <span class="tag" style="color:#1668dc;border-color:#c4dcf8;background:#eaf2fd">{{ t.object }}</span>
+          </div>
+          <p class="tpl__desc">{{ t.desc }}</p>
+          <dl class="tpl__kv">
+            <div><dt>覆盖范围</dt><dd>{{ t.partScope }}</dd></div>
+            <div><dt>单机时长</dt><dd class="mono">{{ t.minutes[0] }}~{{ t.minutes[1] }} min</dd></div>
+            <div><dt>单机影像</dt><dd class="mono">{{ t.photos[0] }}~{{ t.photos[1] }} 张</dd></div>
+            <div><dt>飞行高度</dt><dd>{{ t.altitude }}</dd></div>
+            <div><dt>识别模型</dt><dd>{{ t.model }}</dd></div>
+            <div><dt>模板编号</dt><dd class="mono">{{ t.id }}</dd></div>
+          </dl>
+        </div>
+      </div>
     </AppCard>
 
     <!-- 新建计划表单 -->
@@ -185,16 +191,16 @@
               <td class="mono">{{ st(t).executed }}/{{ st(t).planned }}</td>
               <td class="mono">{{ st(t).sorties }}</td>
               <td class="mono">{{ st(t).defects }}</td>
-              <td><span class="tag" :style="taskStyle(t.status)">{{ t.status }}</span></td>
+              <td><span class="tag" :style="taskStyle(t.status)">{{ statusLabel(t.status) }}</span></td>
             </tr>
-            <tr v-if="!curTasks.length"><td colspan="6" class="empty-state">暂无关联任务，可点击下方「下发任务」生成</td></tr>
+            <tr v-if="!curTasks.length"><td colspan="6" class="empty-state">暂无关联任务，可点击下方「下发计划」生成</td></tr>
           </tbody>
         </table>
       </template>
 
       <template #footer>
         <template v-if="cur">
-          <button class="btn btn--primary btn--sm" @click="launch(cur)">下发任务</button>
+          <button class="btn btn--primary btn--sm" @click="launch(cur)">下发计划</button>
           <button class="btn btn--sm" @click="gotoTasks(cur)">查看任务列表</button>
           <span class="muted" style="margin-left:auto;font-size:11.5px">演示环境：操作仅写入前端内存数据</span>
         </template>
@@ -210,10 +216,12 @@ import { computed, ref } from 'vue';
 import { useRouter } from 'vue-router';
 import AppCard from '../../components/AppCard.vue';
 import AppDrawer from '../../components/AppDrawer.vue';
+import FlowBar from '../../components/FlowBar.vue';
 import {
   INSPECTION_PLANS, INSPECTION_TASKS as TASKS, createInspectionPlan, launchPlan, taskStats, statusStyle,
   ROUTE_TEMPLATES, routeById, TEAMS, DRONES,
 } from '../../mock/inspection.js';
+import { taskStatusLabel } from '../../mock/flow.js';
 import { farms } from '../../mock/farm.js';
 
 const router = useRouter();
@@ -277,17 +285,20 @@ const autoPurpose = computed(() => `按 ${routeName.value} 航线对${draftScope
 const canSubmit = computed(() => draft.value.start && draft.value.end && draft.value.start <= draft.value.end);
 
 function planStatus(p) {
-  if (!p.taskIds.length) return '已下发';
+  /* 「待下发」而不是「已下发」：一份计划还没生成巡检任务时，它正卡在闭环第 1 步的出口上，
+     必须与"已生成任务、等待执行"区分开，否则计划列表和闭环看板第 1 步的积压数会对不上。 */
+  if (!p.taskIds.length) return '待下发';
   const ts = p.taskIds.map(taskByIdLite).filter(Boolean);
   if (ts.every((t) => ['已完成', '已归档'].includes(t.status))) return '已完成';
   if (ts.some((t) => ['执行中', '待判定', '已判定'].includes(t.status))) return '执行中';
   return '已下发';
 }
 function planStatusStyle(p) {
-  const c = { 已下发: '#1668dc', 执行中: '#f59e0b', 已完成: '#16a34a' }[planStatus(p)] || '#98a6b7';
+  const c = { 待下发: '#f59e0b', 已下发: '#1668dc', 执行中: '#f59e0b', 已完成: '#16a34a' }[planStatus(p)] || '#98a6b7';
   return { color: c, borderColor: c + '55', background: c + '14' };
 }
 function taskStyle(s) { return statusStyle(s); }
+function statusLabel(s) { return taskStatusLabel(s); }
 function st(t) { return taskStats(t); }
 
 function say(m) {
@@ -303,12 +314,12 @@ function submit() {
   const plan = createInspectionPlan({ ...draft.value });
   const task = launchPlan(plan, { batchLabel: 1 });
   form.value = false;
-  say(`计划 ${plan.code} 已创建，并下发任务 ${task.code}（${task.planned} 台机位）`);
+  say(`计划 ${plan.code} 已创建，并生成巡检任务 ${task.code}（${task.planned} 台机位）`);
   router.push({ path: '/check/execute', query: { task: task.id } });
 }
 function launch(p) {
   const task = launchPlan(p, { batchLabel: p.taskIds.length + 1 });
-  say(`已向 ${p.team} 下发任务 ${task.code}，共 ${task.planned} 台机位`);
+  say(`已下发计划 ${p.code}，生成巡检任务 ${task.code}（${task.planned} 台机位），并通知 ${p.team}`);
   drawer.value = false;
   router.push({ path: '/check/execute', query: { task: task.id } });
 }
@@ -327,9 +338,18 @@ function gotoTasks(p) { drawer.value = false; router.push({ path: '/check/tasks'
 .tpl__kv dt { flex: none; width: 62px; color: #98a6b7; margin: 0; }
 .tpl__kv dd { margin: 0; color: #45566b; }
 
-.pt { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+/* 12 列业务字段（编号/名称/风场/航线/周期/范围/优先级/执行期/班组设备/任务/状态/操作）
+   在窄窗口下天然放不下：硬压会把「计划名称」挤到 100px 出头、每个单元格折成三四行，
+   行高从 60px 涨到 85px，反而更难读。所以给它一个可读下限宽度，
+   宽屏一屏看全，窄屏由外层 .pt__scroll 横向滚动兜底。 */
+.pt { width: 100%; border-collapse: collapse; font-size: 12.5px; min-width: 1290px; }
 .pt th { text-align: left; padding: 9px 10px; background: #f7f9fb; color: #6b7c93; font-weight: 500; border-bottom: 1px solid #eef2f5; }
 .pt td { padding: 9px 10px; border-bottom: 1px solid #f2f5f8; color: #45566b; }
+/* 编号 / 执行期 / 状态 / 操作 四列不折行（其余列保持可换行）。
+   给所有列加 nowrap 会把次要列挤到极窄、反而把行撑得更高；
+   这里只挑"内容宽度可预期"的列锁一行，行高能回到 60px 出头。 */
+.pt td:first-child, .pt td:last-child, .pt td:nth-child(8), .pt td:nth-child(11) { white-space: nowrap; }
+.pt__scroll { overflow-x: auto; }
 .pt tbody tr { cursor: pointer; }
 .pt tbody tr:hover { background: #f7fafd; }
 .mono { font-variant-numeric: tabular-nums; }

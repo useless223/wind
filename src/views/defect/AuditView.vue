@@ -1,5 +1,7 @@
 <template>
   <div class="page">
+    <FlowBar current="collect" />
+
     <!-- 指标 -->
     <AppCard flat>
       <div class="stat-grid stat-grid--5">
@@ -138,6 +140,7 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import AppCard from '../../components/AppCard.vue';
+import FlowBar from '../../components/FlowBar.vue';
 import DefectThumb from '../../components/DefectThumb.vue';
 import LevelTag from '../../components/LevelTag.vue';
 import { pendingAudit, confirmImage, rejectImage, REJECT_REASON_OPTIONS, ruleByType, typesByPart } from '../../mock/defect.js';

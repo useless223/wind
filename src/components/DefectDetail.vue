@@ -12,15 +12,15 @@
 
     <!-- 影像证据 -->
     <div class="dd__section">
-      <h4 class="dd__h4">影像证据 <em v-if="defect.images?.length">{{ defect.images.length }} 张</em></h4>
-      <div v-if="defect.images?.length" class="dd__viewer">
+      <h4 class="dd__h4">影像证据 <em v-if="imageList.length">{{ imageList.length }} 张</em></h4>
+      <div v-if="imageList.length" class="dd__viewer">
         <DefectThumb
           class="dd__main"
           :part="defect.part"
           :box="current.box || undefined"
           :label="`${defect.type} ${(current.conf != null ? current.conf : defect.aiConf) ?? ''}`"
           :level-of="defect.level"
-          :caption="`${current.device} · ${fmtFull(current.at)} · 高度 ${current.alt}m`"
+          :caption="captionOf(current)"
         />
         <div class="dd__thumbs">
           <button
@@ -130,6 +130,16 @@ const rule = computed(() => ruleById[props.defect?.ruleId] || ruleByType[props.d
 const order = computed(() => (props.defect?.orderId ? orderById[props.defect.orderId] : null));
 
 function p(n) { return String(n).padStart(2, '0'); }
+/** 影像图注：字段缺失时逐项降级，绝不把 undefined 直接渲染到界面上 */
+function captionOf(im) {
+  if (!im || !im.id) return '影像证据';
+  const bits = [
+    im.device || '无人机采集',
+    im.at ? fmtFull(im.at) : '',
+    im.alt != null ? `高度 ${im.alt} m` : '',
+  ].filter(Boolean);
+  return bits.join(' · ');
+}
 function fmtFull(d) {
   if (!d) return '—';
   const x = new Date(d);

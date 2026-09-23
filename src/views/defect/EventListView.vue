@@ -1,5 +1,7 @@
 <template>
   <div class="page">
+    <FlowBar :current="flowStep" />
+
     <!-- 指标行 -->
     <AppCard flat>
       <div class="stat-grid stat-grid--6">
@@ -53,8 +55,8 @@
       <label class="filters__item"><span>处理阶段</span>
         <select v-model="f.stage">
           <option value="">全部</option>
-          <option value="pendingJudge">待人工判定</option>
-          <option value="needOrder">判定需处理 · 待派单</option>
+          <option value="pendingJudge">待人工判定（还没结论）</option>
+          <option value="needOrder">判定需处理 · 待派单（可生成工单）</option>
           <option value="judged">已判定</option>
         </select>
       </label>
@@ -83,6 +85,52 @@
       <span class="filters__spacer"></span>
       <span class="muted">已筛选 {{ filtered.length }} 条</span>
     </div>
+
+    <!-- 任务维度判定进度：报告必须先完成人工审核，这里给出完成度与收口动作 -->
+    <AppCard v-if="curTask && curTaskProgress" flat>
+      <div class="jt">
+        <div class="jt__l">
+          <div class="jt__title">
+            <span class="jt__tag">当前任务</span>
+            <b>{{ curTask.code }}</b>
+            <span class="muted">{{ curTask.name }}</span>
+            <span class="tag" :style="taskStatusStyle(curTask.status)">{{ taskStatusLabel(curTask.status) }}</span>
+          </div>
+          <div class="jt__bar">
+            <div class="jt__bar-bg">
+              <i :style="{ width: (curTaskProgress.total ? (curTaskProgress.judged / curTaskProgress.total) * 100 : 0) + '%' }" />
+            </div>
+            <span class="mono">
+              已判定 {{ curTaskProgress.judged }} / {{ curTaskProgress.total }} 处
+              <template v-if="curTaskProgress.pending">· 剩 {{ curTaskProgress.pending }} 处待判定</template>
+            </span>
+          </div>
+          <div class="jt__desc">
+            <template v-if="curTaskProgress.pending">
+              全部缺陷给出处理意见后，任务会自动推进到「已判定」，届时才能出具巡检报告。
+              判定为<b>需处理</b>的缺陷会进入派单池，可在缺陷详情里直接指派班组生成维修工单。
+            </template>
+            <template v-else>
+              本任务缺陷已全部判定，满足报告出具条件（人工审核已完成）。
+            </template>
+          </div>
+        </div>
+        <div class="jt__r">
+          <button
+            v-if="curTask.status === '待判定'" class="btn btn--primary btn--sm"
+            :disabled="!!curTaskProgress.pending" @click="finishTaskJudge"
+          >完成判定并推进任务</button>
+          <button
+            v-if="curTaskProgress.pending" class="btn btn--sm" @click="judgeRest"
+            title="演示辅助：按 AI 建议等级套用标准处置口径批量判定"
+          >演示：按标准口径判定剩余 {{ curTaskProgress.pending }} 处</button>
+          <button
+            v-if="['已判定','已完成','已归档'].includes(curTask.status)" class="btn btn--sm"
+            @click="goReport"
+          >查看巡检报告</button>
+        </div>
+      </div>
+    </AppCard>
 
     <!-- 列表 -->
     <AppCard title="缺陷事件" :extra="`数据口径：巡检影像 + 在线监测，近 30 天`">
@@ -251,10 +299,16 @@ import DefectDetail from '../../components/DefectDetail.vue';
 import OrderDetail from '../../components/OrderDetail.vue';
 import LevelTag from '../../components/LevelTag.vue';
 import {
-  events, defectStats, PARTS, applyJudgment, JUDGE_RESULTS, HANDLE_MODES, JUDGE_TEMPLATES, ruleById, ruleByType,
+  events, defectStats, PARTS, applyJudgment, JUDGE_RESULTS, HANDLE_MODES, JUDGE_TEMPLATES,
+  ruleById, ruleByType, DEFECT_STATUSES, judgeProgressOfTask, handleModeOf,
 } from '../../mock/defect.js';
 import { createOrderFromDefect, orderById, orders } from '../../mock/order.js';
-import { INSPECTION_TASKS, TEAMS, statusStyle as taskStatusStyle } from '../../mock/inspection.js';
+import {
+  INSPECTION_TASKS, TEAMS, statusStyle as taskStatusStyle, taskById,
+  syncTaskJudgement, taskStats,
+} from '../../mock/inspection.js';
+import FlowBar from '../../components/FlowBar.vue';
+import { taskStatusLabel } from '../../mock/flow.js';
 import { farms } from '../../mock/farm.js';
 
 const route = useRoute();
@@ -262,7 +316,7 @@ const router = useRouter();
 const tick = ref(0);
 const stats = computed(() => { tick.value; return defectStats; });
 
-const STATUSES = ['待派单', '已派单', '执行中', '待验收', '已闭环'];
+const STATUSES = DEFECT_STATUSES;
 const OWNERS = ['王磊', '赵鹏', '陈晨', '孙涛', '周敏', '李强', '刘洋', '张伟'];
 const GRADE_NBT = { 一般: 'NB/T 10561-2021 A 级', 严重: 'B 级', 危急: 'C 级' };
 const GRADE_CES = { 一般: 'T/CES 315-2024 Ⅳ/Ⅲ 级', 严重: 'Ⅱ 级', 危急: 'Ⅰ 级' };
@@ -278,6 +332,20 @@ const f = ref({
 });
 const page = ref(1);
 const pageSize = 12;
+
+/* 当前筛选中的巡检任务（用于展示判定进度与推进任务状态） */
+const curTask = computed(() => { tick.value; return f.value.task ? taskById[f.value.task] || null : null; });
+const curTaskProgress = computed(() => { tick.value; return f.value.task ? judgeProgressOfTask(f.value.task) : null; });
+const curTaskStats = computed(() => { tick.value; return curTask.value ? taskStats(curTask.value) : null; });
+
+/* 流程条高亮：按当前筛选的「处理阶段」对到闭环步骤上，
+   让用户无论在判定池还是派单池，都能立刻知道自己在整条链的哪一段 */
+const flowStep = computed(() => {
+  void tick.value;
+  if (f.value.stage === 'needOrder') return 'order';
+  if (f.value.stage === 'judged') return 'report';
+  return 'judge';
+});
 
 const tasksWithDefects = computed(() => INSPECTION_TASKS.filter((t) => events.some((e) => e.taskId === t.id)));
 
@@ -344,7 +412,9 @@ function fmt(d) {
   return `${p2(x.getMonth() + 1)}-${p2(x.getDate())} ${p2(x.getHours())}:${p2(x.getMinutes())}`;
 }
 function statusStyle(row) {
-  const c = row.overdue ? '#ff4d5e' : { 待派单: '#f59e0b', 已派单: '#1668dc', 执行中: '#7c3aed', 待验收: '#0d9488', 已闭环: '#98a6b7' }[row.status] || '#98a6b7';
+  const c = row.overdue ? '#ff4d5e' : {
+    待判定: '#f59e0b', 待派单: '#f59e0b', 已派单: '#1668dc', 执行中: '#7c3aed', 待验收: '#0d9488', 已闭环: '#98a6b7',
+  }[row.status] || '#98a6b7';
   return { color: c, borderColor: c + '55', background: c + '14' };
 }
 function orderStatusStyle(s) { return taskStatusStyle(s); }
@@ -369,6 +439,17 @@ function open(row, mode = '') {
   if (mode === 'order' && row.judge) initOrderDraft(row);
   drawer.value = true;
 }
+
+/* 深链：执行工作台 / 任务详情点某条缺陷跳进来时，直接展开该缺陷的详情抽屉 */
+function applyDeepLink() {
+  const id = route.query.event;
+  if (!id) return;
+  const ev = events.find((e) => e.id === id || e.code === id);
+  if (!ev) return;
+  current.value = ev;
+  if (!ev.judge) draft.value = { result: '需处理', level: ev.level, handleMode: HANDLE_MODES[1], remark: '' };
+  drawer.value = true;
+}
 function initOrderDraft(row) {
   const d0 = new Date();
   const days = row.level === '危急' ? 3 : row.level === '严重' ? 10 : 30;
@@ -379,28 +460,84 @@ function initOrderDraft(row) {
 }
 function iso(d) { return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`; }
 
+// ?event=<缺陷ID/编号> 深链：进入页面即打开指定缺陷
+watch(() => route.query.event, applyDeepLink, { immediate: true });
+
 /** 第 4 步：提交人工判定 */
 function submitJudge() {
   const ev = current.value;
   if (!draft.value.result) return;
   applyJudgment(ev, { ...draft.value, by: 'admin' });
   tick.value++;
-  say(draft.value.result === '需处理'
-    ? `判定为需处理，缺陷 ${ev.code} 已进入派单池，处理时限 ${deadlineOf(ev.level)} 天`
-    : `判定为${draft.value.result}，缺陷 ${ev.code} 已归档并纳入下周期复测清单`);
+  const advanced = ev.taskId ? syncTaskJudgement(taskById[ev.taskId]) : false;
+  tick.value++;
+  if (advanced) {
+    say(`判定已提交。任务 ${taskById[ev.taskId].code} 的全部缺陷判定完成，已自动推进到「已判定」，可出具巡检报告`);
+  } else {
+    say(draft.value.result === '需处理'
+      ? `判定为需处理，缺陷 ${ev.code} 已进入派单池，处理时限 ${deadlineOf(ev.level)} 天`
+      : `判定为${draft.value.result}，缺陷 ${ev.code} 已归档并纳入下周期复测清单`);
+  }
 }
 
-/** 第 6 步：缺陷转维修工单 */
+/**
+ * 收口当前任务：若本任务缺陷已全部判定，则把任务由「待判定」推进到「已判定」。
+ * 这是「报告必须先完成人工审核」的显式动作，避免用户不知道该在哪里点下一步。
+ */
+function finishTaskJudge() {
+  const t = curTask.value;
+  if (!t) return;
+  const p = judgeProgressOfTask(t.id);
+  if (!p.allJudged) {
+    say(`还有 ${p.pending} 处缺陷未给出处理意见，全部判定完成后才能推进任务`);
+    return;
+  }
+  const ok = syncTaskJudgement(t);
+  tick.value++;
+  say(ok
+    ? `任务 ${t.code} 已推进到「已判定」，可前往巡检报告页出具报告`
+    : `任务 ${t.code} 当前状态为「${t.status}」，无需推进`);
+}
+
+/**
+ * 演示辅助：按 AI 建议等级套用标准处置口径，一次性判定本任务剩余缺陷。
+ * 真实环境应逐条人工判定；这里是为了让演示能快速走完 step4，按钮文案已显式标注。
+ */
+function judgeRest() {
+  const t = curTask.value;
+  if (!t) return;
+  const pendingList = judgeProgressOfTask(t.id).pendingList;
+  if (!pendingList.length) { say('本任务已无待判定缺陷'); return; }
+  for (const ev of pendingList) {
+    applyJudgment(ev, {
+      result: '需处理',
+      level: ev.level,
+      handleMode: handleModeOf(ev.level),
+      remark: '按标准分级口径判定：结合影像证据与历史劣化趋势，纳入检修计划处置。',
+      by: 'admin',
+    });
+  }
+  const advanced = syncTaskJudgement(t);
+  tick.value++;
+  say(`已按等级套用标准处置口径判定 ${pendingList.length} 处缺陷${advanced ? `，任务 ${t.code} 已推进到「已判定」` : ''}`);
+}
+
+/**
+ * 第 6 步：缺陷转维修工单。
+ * 派送口径：人工判定为「需处理」的缺陷才进入派单池，在此指定班组/负责人/计划工期，
+ * 生成工单的同时自动配套工作票与停机窗口（基础类部件可在线处理，无工作票）。
+ */
 function createOrder() {
   const ev = current.value;
   const o = createOrderFromDefect(ev, { ...orderDraft.value, operator: 'admin' });
   tick.value++;
-  say(`工单 ${o.code} 已生成并派发至 ${o.team} / ${o.owner}`);
+  say(`工单 ${o.code} 已生成并派发至 ${o.team} / ${o.owner}（来源缺陷 ${ev.code}）`);
 }
 
 function openOrder(o) { currentOrder.value = o || orderById[current.value?.orderId]; orderDrawer.value = true; }
 function backToDefect(d) { orderDrawer.value = false; if (d) open(d); }
 function goOrders() { drawer.value = false; router.push('/biz/orders'); }
+function goReport() { const t = curTask.value; router.push({ path: '/check/report', query: t ? { task: t.id } : {} }); }
 function reset() {
   f.value = { farm: '', task: '', stage: '', part: '', level: '', status: '', kw: '' };
   router.replace({ query: {} });
@@ -408,6 +545,25 @@ function reset() {
 </script>
 
 <style scoped>
+/* 任务维度判定进度条 */
+.jt { display: flex; align-items: center; gap: 18px; }
+.jt__l { flex: 1; min-width: 0; }
+.jt__r { flex: none; display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
+.jt__title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 8px; }
+.jt__title b { font-size: 13.5px; color: #1f2d3d; }
+.jt__title .muted { font-size: 12px; }
+.jt__tag {
+  font-size: 11px; color: #1668dc; background: #eaf2fd; border: 1px solid #c4dcf8;
+  border-radius: 8px; padding: 0 6px; line-height: 16px;
+}
+.jt__bar { display: flex; align-items: center; gap: 10px; }
+.jt__bar-bg { flex: 1; height: 8px; border-radius: 5px; background: #eef2f5; overflow: hidden; }
+.jt__bar-bg i { display: block; height: 100%; background: linear-gradient(90deg, #1668dc, #35c6de); transition: width 0.3s; }
+.jt__bar span { font-size: 12px; color: #6b7c93; white-space: nowrap; }
+.jt__desc { margin-top: 8px; font-size: 12px; color: #98a6b7; line-height: 1.7; }
+.jt__desc b { color: #ff4d5e; }
+@media (max-width: 1200px) { .jt { flex-direction: column; align-items: stretch; } .jt__r { align-items: flex-start; } }
+
 .jd { border-top: 2px solid #eef2f5; margin-top: 16px; padding-top: 14px; }
 .jd__head { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
 .jd__head h4 { margin: 0; font-size: 13.5px; color: #1f2d3d; }

@@ -33,7 +33,12 @@ const routes = [
       { path: 'biz/orders', component: () => import('./views/biz/OrderListView.vue'), meta: { title: '工单列表' } },
       { path: 'biz/remind', component: () => import('./views/biz/RemindView.vue'), meta: { title: '工单催办' } },
 
-      /* 巡检管理 */
+      /* 巡检管理
+         /check/flow 是整条闭环的总览与入口，所以让它当巡检模块的默认落地页：
+         用户点侧边栏「巡检管理」直接看到"哪一步堆着活、下一步点哪"，
+         而不是一上来就掉进某一张明细表。 */
+      { path: 'check', redirect: '/check/flow' },
+      { path: 'check/flow', component: () => import('./views/check/FlowView.vue'), meta: { title: '巡检闭环总览' } },
       { path: 'check/plans', component: () => import('./views/check/PlanView.vue'), meta: { title: '巡检计划' } },
       { path: 'check/tasks', component: () => import('./views/check/TaskView.vue'), meta: { title: '巡检任务' } },
       { path: 'check/execute', component: () => import('./views/check/ExecuteView.vue'), meta: { title: '巡检执行工作台' } },

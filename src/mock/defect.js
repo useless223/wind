@@ -168,6 +168,93 @@ export const DEFECT_RULES = [
     ],
     levelWeights: [82, 15, 3],
   },
+  /* ---------------- 混凝土塔筒（混塔）外壁病害 ----------------
+     混塔（混凝土-钢混合塔筒）的外壁巡检主要看混凝土表观病害，与钢塔段的
+     「锈蚀 / 涂层剥落 / 螺栓松动」是两套完全不同的判据。早期字典只有钢塔口径，
+     导致混塔报告只能套用结构检测的通用「病害标度 1~5」——那套标度只有"严重程度"一个轴，
+     没有处置时限与责任动作，判完级也推不动事。
+     这里按 T/CI 1198-2025《风电机组混凝土塔筒全寿命周期监督技术规范》的 Ⅰ~Ⅳ 级阈值
+     折算为平台的三级口径，裂缝以「0.2 / 0.5 mm」为主轴 —— 它同时是预制塔筒出厂验收
+     （裂缝宽度 >0.2 mm 且深度 >5 cm 即判严重缺陷）与混凝土规范体系"是否需封闭处理"的分界。
+     来源：T/CI 1198-2025《风电机组混凝土塔筒全寿命周期监督技术规范》Ⅰ~Ⅳ 级阈值
+     （团体标准，以正式文本为准）、预制高强混凝土风电塔筒生产技术规程出厂外观质量标准。 */
+  {
+    id: 'RULE-TW-11', part: '塔筒', type: '混凝土裂缝', code: 'CRC', weight: 18,
+    model: 'Tower-Crack v1.2', mAP: 0.89, source: '无人机可见光（混凝土段）',
+    action: '标记走向与宽度 → 表面封闭或压力注浆，贯穿者停机评估',
+    levels: [
+      { level: '一般', criterion: '宽度 ≤0.2mm 且长度 ≤200mm，多呈网状/干缩裂缝，非贯穿', deadline: 180 },
+      { level: '严重', criterion: '宽度 0.2~0.5mm，或长度 >200mm，或沿主筋方向延伸', deadline: 30 },
+      { level: '危急', criterion: '宽度 >0.5mm、贯穿性，或位于预埋件/接缝等应力集中部位', deadline: 7 },
+    ],
+    levelWeights: [74, 22, 4],
+  },
+  {
+    id: 'RULE-TW-12', part: '塔筒', type: '混凝土剥落', code: 'CSL', weight: 8,
+    model: 'Tower-Spall v1.0', mAP: 0.87, source: '无人机可见光（混凝土段）',
+    action: '清除松动层 → 修补砂浆/细石混凝土恢复保护层，落实高空坠物防护',
+    levels: [
+      { level: '一般', criterion: '剥落面积 ≤0.1㎡，未露筋，无松动块体', deadline: 120 },
+      { level: '严重', criterion: '面积 0.1~0.5㎡，或局部露筋、边缘已有松动块体', deadline: 30 },
+      { level: '危急', criterion: '面积 >0.5㎡，或大面积露筋、存在坠落风险', deadline: 7 },
+    ],
+    levelWeights: [70, 24, 6],
+  },
+  {
+    id: 'RULE-TW-13', part: '塔筒', type: '蜂窝麻面', code: 'HPN', weight: 12,
+    model: 'Tower-Surface v1.1', mAP: 0.9, source: '无人机可见光（混凝土段）',
+    action: '表面凿毛清理 → 聚合物砂浆修补；受冻融区域评估抗冻等级',
+    levels: [
+      { level: '一般', criterion: '单个面积 ≤0.02㎡，表面缺少砂浆但石子未外露成片', deadline: 180 },
+      { level: '严重', criterion: '单个 0.02~0.2㎡，或单位面积内密集成片分布', deadline: 60 },
+      { level: '危急', criterion: '面积 >0.2㎡ 且伴疏松、深度达保护层，影响耐久性', deadline: 15 },
+    ],
+    levelWeights: [78, 19, 3],
+  },
+  {
+    id: 'RULE-TW-14', part: '塔筒', type: '露筋', code: 'EXR', weight: 4,
+    model: 'Tower-ExposedRebar v1.0', mAP: 0.86, source: '无人机可见光（混凝土段）',
+    action: '钢筋除锈 + 阻锈处理 → 恢复保护层厚度，同步排查锈胀开裂',
+    levels: [
+      { level: '一般', criterion: '外露长度 ≤100mm，钢筋表面无锈胀迹象', deadline: 90 },
+      { level: '严重', criterion: '外露长度 100~400mm，或钢筋已见锈蚀', deadline: 30 },
+      { level: '危急', criterion: '外露 >400mm，或伴随锈胀开裂、构件承载力受影响', deadline: 7 },
+    ],
+    levelWeights: [62, 29, 9],
+  },
+  {
+    id: 'RULE-TW-15', part: '塔筒', type: '渗水泛碱', code: 'SEP', weight: 6,
+    model: 'Tower-Seepage v1.1', mAP: 0.88, source: '无人机可见光 + 红外',
+    action: '定位渗漏源 → 裂缝/接缝封堵 + 排水疏导，清除析出物',
+    levels: [
+      { level: '一般', criterion: '局部湿痕或泛碱，面积 ≤0.5㎡，无水压渗出', deadline: 120 },
+      { level: '严重', criterion: '面积 0.5~2.0㎡，或伴析出物结晶、反复干湿交替', deadline: 30 },
+      { level: '危急', criterion: '面积 >2.0㎡，或与裂缝/接缝贯通形成渗流通道', deadline: 7 },
+    ],
+    levelWeights: [72, 23, 5],
+  },
+  {
+    id: 'RULE-TW-16', part: '塔筒', type: '接缝密封失效', code: 'JST', weight: 3,
+    model: 'Tower-Joint v1.0', mAP: 0.85, source: '无人机可见光（水平/垂直拼接缝）',
+    action: '清除失效密封胶 → 重新灌注，复核水平接缝结构胶密实度',
+    levels: [
+      { level: '一般', criterion: '密封胶局部开裂，缝隙宽度 ≤2mm，未形成渗水', deadline: 120 },
+      { level: '严重', criterion: '缝隙宽度 >2mm，或密封胶整段脱落、明显渗水', deadline: 30 },
+      { level: '危急', criterion: '接缝张开并伴随错台，或雨水直灌筒内、疑似结构胶失效', deadline: 7 },
+    ],
+    levelWeights: [66, 27, 7],
+  },
+  {
+    id: 'RULE-TW-17', part: '塔筒', type: '混凝土碳化', code: 'CRB', weight: 2,
+    model: 'Tower-Carbonation v1.0', mAP: 0.82, source: '无人机可见光（色差）+ 现场酚酞试剂复核',
+    action: '表面防护涂层封闭，阻断 CO₂ 侵入；伴锈蚀者同步阻锈处理',
+    levels: [
+      { level: '一般', criterion: '碳化深度 ≤1/3 保护层厚度，无钢筋锈蚀迹象', deadline: 180 },
+      { level: '严重', criterion: '碳化深度 >1/3 保护层厚度，或已见钢筋锈蚀迹象', deadline: 60 },
+      { level: '危急', criterion: '碳化前锋已达钢筋层且伴随锈胀开裂', deadline: 15 },
+    ],
+    levelWeights: [76, 20, 4],
+  },
 ];
 
 export const ruleByType = Object.fromEntries(DEFECT_RULES.map((r) => [r.type, r]));
@@ -238,6 +325,16 @@ let imgSeq = 0;
  * @param {boolean} auto   是否按经验通过率自动完成人工复核（初始化时为 true；
  *                         执行工作台新采集的影像置 false，进入待复核队列）
  */
+/**
+ * 影像主键索引。
+ * ⚠️ 必须是「可增量写入的对象」而不是模块装载时的一次性快照：
+ *   执飞（executeTurbine / autoExecute）会在运行期持续 genImagesForSortie，
+ *   这些新影像若没被登记，DefectDetail 里 imageById[id] 就是 undefined，
+ *   表现为抽屉显示「undefined · — · 高度 undefinedm」。
+ *   故此处提前声明空索引，由 genImagesForSortie 边生成边登记。
+ */
+export const imageById = {};
+
 export function genImagesForSortie(s, { auto = true } = {}) {
   const route = routeById[s.routeId];
   const object = route.object;
@@ -299,14 +396,13 @@ export function genImagesForSortie(s, { auto = true } = {}) {
       }
     }
     images.push(img);
+    imageById[img.id] = img;
     out.push(img);
   }
   return out;
 }
 
 for (const s of sorties) genImagesForSortie(s, { auto: true });
-
-export const imageById = Object.fromEntries(images.map((i) => [i.id, i]));
 
 /* ---------------- 待审核队列 ---------------- */
 // 当日的 AI 检出尚未经人工复核（真实流程中复核在采集当日完成）
@@ -324,6 +420,26 @@ for (const i of images) {
 export const pendingAudit = () => images.filter((i) => i.hasDefect && !i.auditStatus);
 
 /* ---------------- 缺陷事件（由已确认的检出生成） ---------------- */
+
+/**
+ * 缺陷事件状态（按流转顺序）。
+ *
+ * 与工单状态同词，但多一个前置态「待判定」：
+ *   待判定 → 人工判定为「需处理」 → 待派单 → 已派单 → 执行中 → 待验收 → 已闭环
+ * 判定为「持续观察 / 无需处理」的缺陷不进入工单流程，直接置为「已闭环」。
+ *
+ * ⚠️ 「待判定」与「待派单」不可混用：
+ *   待判定 = 还没有人工结论（不知道要不要修）
+ *   待派单 = 已判定为需处理，但还没生成维修工单（知道要修，等派工）
+ * 两者在列表筛选、统计口径（defectStats.pendingJudge / pendingOrder）与
+ * 派单入口上完全不同，早期版本把新上报缺陷直接写成「待派单」，
+ * 会出现「没判定就已在派单池」的矛盾，故此处显式区分。
+ */
+export const DEFECT_STATUSES = ['待判定', '待派单', '已派单', '执行中', '待验收', '已闭环'];
+
+/** 尚未进入工单流程的缺陷状态（判定前 / 判定为需处理但未派工） */
+export const PRE_ORDER_STATUSES = ['待判定', '待派单'];
+
 // 与巡检计划 / 检修工单共用同一套班组口径，避免跨模块出现选不中的班组名
 const ASSIGNEES = [...TEAMS, '外委·金风服务'];
 
@@ -678,7 +794,7 @@ export function confirmImage(img, { type, level, operator = 'admin', taskId = nu
     aiConf: img.aiConf,
     imageId: img.id,
     images: [img.id],
-    status: '待派单',
+    status: '待判定',
     overdue: false,
     deadlineAt,
     daysLeft: lvObj.deadline,
@@ -780,8 +896,8 @@ export function applyJudgment(ev, { result, level, handleMode, remark, by = 'adm
   };
 
   if (result === '需处理') {
-    // 未派单 → 进入派单池；已派单/执行中不倒退
-    if (ev.status === '待派单' || !ev.status) ev.status = '待派单';
+    // 待判定 / 待派单 → 进入派单池；已派单及之后的状态不倒退
+    if (PRE_ORDER_STATUSES.includes(ev.status) || !ev.status) ev.status = '待派单';
     ev.overdue = false;
   } else {
     // 无需处理/持续观察：脱离工单流程，直接归档
@@ -800,6 +916,23 @@ export function defectsOfTask(taskId) {
   return events.filter((e) => e.taskId === taskId).sort(
     (a, b) => ({ 危急: 0, 严重: 1, 一般: 2 }[a.level] - { 危急: 0, 严重: 1, 一般: 2 }[b.level]) || (a.foundAt - b.foundAt),
   );
+}
+
+/**
+ * 某次巡检任务的「人工判定」完成度（step4 的收口口径）。
+ * 任务要走到「已判定」并出具报告，前提是本任务名下缺陷全部有判定结论。
+ * 已合并（mergedInto）的缺陷不占判定名额。
+ */
+export function judgeProgressOfTask(taskId) {
+  const ds = defectsOfTask(taskId).filter((e) => !e.mergedInto);
+  const pending = ds.filter((e) => !e.judge);
+  return {
+    total: ds.length,
+    judged: ds.length - pending.length,
+    pending: pending.length,
+    pendingList: pending,
+    allJudged: pending.length === 0,
+  };
 }
 
 /** 待人工判定的缺陷（巡检已上报、尚未判定） */

@@ -1,5 +1,7 @@
 <template>
   <div class="page">
+    <FlowBar :current="flowStep" />
+
     <AppCard flat>
       <div class="stat-grid stat-grid--6">
         <div class="stat-tile">
@@ -195,12 +197,14 @@
 
 <script setup>
 import { computed, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import AppCard from '../../components/AppCard.vue';
 import AppDrawer from '../../components/AppDrawer.vue';
 import DataTable from '../../components/DataTable.vue';
 import OrderDetail from '../../components/OrderDetail.vue';
 import DefectDetail from '../../components/DefectDetail.vue';
 import LevelTag from '../../components/LevelTag.vue';
+import FlowBar from '../../components/FlowBar.vue';
 import {
   orders, orderStats, assignOrder, startRepair, finishRepair, closeOrder, rejectAccept,
   REPAIR_RECORD_TEMPLATES,
@@ -209,12 +213,18 @@ import { events } from '../../mock/defect.js';
 import { INSPECTION_TASKS, TEAMS } from '../../mock/inspection.js';
 import { farms } from '../../mock/farm.js';
 
+const route = useRoute();
 const tick = ref(0);
 const stats = computed(() => { tick.value; return orderStats; });
 const STATUSES = ['待派单', '已派单', '执行中', '待验收', '已闭环'];
 const OWNERS = ['王磊', '赵鹏', '陈晨', '孙涛', '周敏', '李强', '刘洋', '张伟'];
 
-const f = ref({ farm: '', category: '', status: '', level: '', task: '', onlyOverdue: false, kw: '' });
+/* 初始筛选支持 URL 参数：闭环看板第 7/8 步会带 ?status=待派单 / ?overdue=1 跳进来，
+   让用户点进来看到的就是"该派工的那批"或"逾期的那批"，而不是全部工单再自己筛 */
+const f = ref({
+  farm: '', category: '', status: route.query.status || '', level: '',
+  task: '', onlyOverdue: route.query.overdue === '1', kw: '',
+});
 const page = ref(1);
 const pageSize = 12;
 const drawer = ref(false);
@@ -324,6 +334,22 @@ function open(o, m = '') {
   drawer.value = true;
 }
 function openDefect(e) { curDefect.value = e; defectDrawer.value = true; }
+
+/* 流程条高亮：工单列表横跨闭环第 7、8 步，
+   「待派单」筛选态算第 7 步，其余算第 8 步（在办/在修/待验收/已闭环） */
+const flowStep = computed(() => {
+  void tick.value;
+  return f.value.status === '待派单' ? 'order' : 'close';
+});
+
+/* 深链：闭环看板上的「处理 WO-xxx」会带 order 参数进来，直接定位到那张工单 */
+function applyDeepLink() {
+  const id = route.query.order;
+  if (!id) return;
+  const o = orders.find((x) => x.id === id || x.code === id);
+  if (o) open(o);
+}
+watch(() => route.query.order, applyDeepLink, { immediate: true });
 
 /* 派单 */
 function doAssign() {
